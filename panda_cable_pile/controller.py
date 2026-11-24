@@ -9,7 +9,7 @@ import warp as wp
 from .constants import CABLE_RADIUS, FRAME_DT, SIM_DT
 
 class ControllerMixin:
-    PHASES = [('settle', None), ('pregrasp', 1.5), ('descend', 1.0), ('close', 0.8), ('hold', 0.3), ('pull', 2.5), ('lift', 0.6), ('transfer', 1.5), ('lower', 0.5), ('release', 0.5), ('retreat', 0.6)]
+    PHASES = [('settle', None), ('pregrasp', 1.5), ('descend', 1.0), ('close', 0.8), ('hold', 0.3), ('lift', 0.6), ('transfer', 1.5), ('lower', 0.5), ('release', 0.5), ('retreat', 0.6)]
 
     MIN_SETTLE = 0.5
 
@@ -22,8 +22,6 @@ class ControllerMixin:
     PREGRASP_HEIGHT = 0.12
 
     GRASP_HEIGHT = 0.008
-
-    PULL_LENGTH = 0.25
 
     GRASP_DROP = CABLE_RADIUS  # [m] below the depth-measured top surface (= cable axis), so the fingers close around the body
 
@@ -48,7 +46,6 @@ class ControllerMixin:
         self.GRIP_TARGET_FORCE = r.grip_target_force
         self.PREGRASP_HEIGHT = sc.pregrasp_height
         self.GRASP_HEIGHT = sc.grasp_height
-        self.PULL_LENGTH = sc.pull_length
         self.LIFT_HEIGHT = sc.lift_height
         self.DROPOFF_OFFSET = sc.dropoff_offset
         self.DROPOFF_HEIGHT = sc.dropoff_height if sc.dropoff_height is not None else sc.grasp_height
@@ -58,7 +55,7 @@ class ControllerMixin:
         else:
             self.PHASES = [
                 ('settle', None), ('pregrasp', 1.5), ('descend', 1.0), ('close', 0.8),
-                ('hold', 0.3), ('pull', 2.5), ('lift', 0.6), ('transfer', 1.5),
+                ('hold', 0.3), ('lift', 0.6), ('transfer', 1.5),
                 ('lower', 0.5), ('release', 0.5), ('retreat', 1.5),
             ]
 
@@ -105,14 +102,15 @@ class ControllerMixin:
         return q[cable['bodies'], :3]
 
     def _plan_grasp(self):
-        cable = self.cable_by_name('cable_A' if self.pull == 'knot' else 'cable_free')
+        target_name = self.target_name or ('cable_A' if self.spawn_mode == 'full' else 'cable_0')
+        cable = self.cable_by_name(target_name)
         starts = self.cable_starts(cable)
         n = len(starts)
         point = starts[n - 4].copy()
         direction = starts[n - 4] - starts[n - 7]
         direction[2] = 0.0
         direction /= np.linalg.norm(direction)
-        point[2] = self.GRASP_HEIGHT
+        point[2] = starts[n - 4, 2] if self.spawn_mode == 'pile' else self.GRASP_HEIGHT
         self.target = {'cable': cable, 'point': point, 'dir': direction, 'seg_index': n - 4}
         if self.grasp_source == 'camera' or self.show_grasp_point:
             u, v = self.world_to_pixel(starts[n - 4])
@@ -136,7 +134,7 @@ class ControllerMixin:
     def update_grip_force(self, body0, body1, force_on_body1, normals, count):
         """Update per-finger normal force and stop/recover closing at the force target."""
         phase = self.PHASES[self.phase_idx][0]
-        if phase not in ('close', 'pull') or self.target is None:
+        if phase not in ('close') or self.target is None:
             return
 
         cable_bodies = set(self.target['cable']['bodies'])
@@ -166,8 +164,6 @@ class ControllerMixin:
             if weakest_finger_force >= self.GRIP_TARGET_FORCE:
                 self.grip_force_reached = True
         elif weakest_finger_force < self.GRIP_TARGET_FORCE and self.grip_width > self.FINGER_CLOSED:
-            # The simulated fingers are kinematic: compensate for a lost pinch by
-            # incrementally reducing the commanded joint width during the pull.
             self.grip_width = max(
                 self.FINGER_CLOSED,
                 self.grip_width - self.GRIP_RECLOSE_RATE * SIM_DT,
@@ -192,8 +188,8 @@ class ControllerMixin:
         u = min(self.phase_time / duration, 1.0)
         s = u * u * (3.0 - 2.0 * u)
         above = T['point'] + np.array([0.0, 0.0, self.PREGRASP_HEIGHT - self.GRASP_HEIGHT])
-        pulled = T['point'] + T['dir'] * self.PULL_LENGTH + np.array([0.0, 0.0, 0.01])
-        lifted = pulled + np.array([0.0, 0.0, self.LIFT_HEIGHT])
+        lift_start = T['point'] 
+        lifted = lift_start + np.array([0.0, 0.0, self.LIFT_HEIGHT])
         yaw = T['yaw']
         if name == 'pregrasp':
             tcp = self.home_tcp * (1 - s) + above * s
@@ -207,10 +203,8 @@ class ControllerMixin:
             return (T['point'], yaw, self.grip_width)
         if name == 'hold':
             return (T['point'], yaw, self.grip_width)
-        if name == 'pull':
-            return (T['point'] * (1 - u) + pulled * u, yaw, self.grip_width)
         if name == 'lift':
-            return (pulled * (1 - s) + lifted * s, yaw, self.grip_width)
+            return (lift_start * (1 - s) + lifted * s, yaw, self.grip_width)
         dropoff = self._dropoff_position(lifted)
         dropoff_high = dropoff.copy()
         dropoff_high[2] = lifted[2]
@@ -272,10 +266,6 @@ class ControllerMixin:
             self.ik_residuals[name] = float(np.linalg.norm(self.tcp_position() - self.cmd[0]))
         if name == 'hold' and self.grasp == 'sticky':
             self._attach_segment()
-        if name == 'pull':
-            self.metrics_after = self.pile_metrics()
-            self.links_after = self.link_distances()
-            self.held_distance = self._held_distance()
         if name == 'release':
             self.attached = None
         self.phase_idx += 1
@@ -320,16 +310,20 @@ class ControllerMixin:
 
     def pile_metrics(self) -> dict:
         """Per-cable centroid positions, used to see which cables a pull dragged along."""
-        return {'centroids': self.centroids(), 'A': self.cable_metrics(self.cable_by_name('cable_A'))}
+        metrics = {'centroids': self.centroids()}
+        knot = next((c for c in self.cables if c['name'] == 'cable_A'), None)
+        if knot is not None:
+            metrics['A'] = self.cable_metrics(knot)
+        return metrics
 
     def link_distances(self) -> dict:
-        """Closest approach between the centrelines of A-B and B-C.
-
-            Cables that are hooked into each other stay within about one eye radius of each other
-            while they are linked; once a link has opened the distance grows without bound.
-            """
-        pts = {n: self.cable_starts(self.cable_by_name(n)) for n in ('cable_A', 'cable_B', 'cable_C')}
-
-        def closest(a, b):
-            return float(np.linalg.norm(a[:, None] - b[None], axis=2).min())
-        return {'A-B': closest(pts['cable_A'], pts['cable_B']), 'B-C': closest(pts['cable_B'], pts['cable_C'])}
+        """Closest approaches for links that exist; pile-only scenes have no links."""
+        cables = {c['name']: c for c in self.cables}
+        pairs = (('cable_A', 'cable_B', 'A-B'), ('cable_B', 'cable_C', 'B-C'))
+        distances = {}
+        for a_name, b_name, key in pairs:
+            if a_name not in cables or b_name not in cables:
+                continue
+            a, b = self.cable_starts(cables[a_name]), self.cable_starts(cables[b_name])
+            distances[key] = float(np.linalg.norm(a[:, None] - b[None], axis=2).min())
+        return distances

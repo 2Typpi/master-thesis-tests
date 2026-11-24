@@ -37,11 +37,20 @@ CABLE_SEGMENTS = 60
 
 KNOT_SEGMENTS = 60
 
-YOUNGS_MODULUS = 100000000.0
+# Shared material settings for every cable (the values previously used by cable_free).
+YOUNGS_MODULUS = 80000000.0
+CABLE_BEND_SCALE = 0.1
+CURL_BEND_SCALE = 0.01  # curled-shape cables are 10x easier to bend than the rest
 
-CABLE_MODULI = {'cable_A': 100000000.0, 'cable_B': 60000000.0, 'cable_C': 150000000.0, 'cable_free': 80000000.0}
-
-BEND_SCALE = {'cable_A': 0.25, 'cable_B': 0.8, 'cable_C': 0.8, 'cable_free': 0.1}
+# Procedural filler-cable settings. Weights are normalized over the shapes requested via --shapes.
+SHAPE_WEIGHTS = {'straight': 1.0, 'wander': 1.0, 'arc': 1.0, 'sine': 1.0, 'curl': 1.0}
+CURL_TURNS = (1.0, 2.5)
+CURL_RADIUS_SCALE = (0.025, 0.06)  # multiplied by length / CABLE_LENGTH, with a cable-radius minimum
+FILLER_LENGTH_SCALE = (0.6, 1.3)
+STACKING_MARGIN = 0.012
+LAYOUT_YAW_JITTER = np.radians(15.0)
+LAYOUT_XY_JITTER = 0.03
+FREE_REACH_JITTER = 0.03
 
 CABLE_MU = 3.0
 
@@ -62,14 +71,6 @@ HAND_MU = 3.0
 HAND_KE = 10000.0
 GRIP_TARGET_NORMAL_FORCE = 25.0  # N normal force per finger
 
-COLOR_KNOT = (0.9, 0.15, 0.1)
-
-COLOR_LINKED = (0.95, 0.6, 0.1)
-
-COLOR_FREE = (0.1, 0.7, 0.2)
-
-COLOR_OTHER = (0.35, 0.5, 0.85)
-
 # --- RGB-D camera defaults (overridable through Panda(args) / _setup_rgbd_camera) ---
 CAMERA_POSITION = (0.0, 0.0, 0.8)
 CAMERA_QUAT_XYZW = (0.0, 0.0, 0.0, 1.0)  # identity: looks straight down (-z)
@@ -78,11 +79,10 @@ CAMERA_SIZE = (1280, 960)  # (width, height)
 CAMERA_LIGHT_DIRECTION = (-0.57735026, 0.57735026, -0.57735026)
 CAMERA_TABLE_COLOR = (0.55, 0.5, 0.42)
 
-# --- Visual attributes of cables (what a VLM can see), independent of the simulator role ---
-# 'neutral': colour drawn per cable from CABLE_PALETTE with a seeded RNG, uncorrelated with the role.
+# --- Visual attributes of cables, independent of the simulator role ---
+# 'neutral': seeded per-cable colours, uncorrelated with role.
 # 'uniform': every cable has the same colour (topology-only prompts).
-# 'role':    today's role-coded colours (control mode; leaks the role to a VLM).
-RENDER_MODES = ('neutral', 'uniform', 'role')
+RENDER_MODES = ('neutral', 'uniform')
 CABLE_PALETTE = {
     'red': (0.85, 0.10, 0.10),
     'blue': (0.15, 0.25, 0.85),
@@ -91,8 +91,3 @@ CABLE_PALETTE = {
     'white': (0.95, 0.95, 0.95),
 }
 UNIFORM_COLOR_NAME = 'white'
-
-# Simulator-internal role per cable label (never shown to a model; used for ground truth only).
-ROLE_BY_LABEL = {'cable_A': 'knot', 'cable_B': 'linked', 'cable_C': 'linked', 'cable_free': 'free'}
-ROLE_DEFAULT = 'other'
-ROLE_COLOR_NAMES = {'knot': 'red', 'linked': 'orange', 'free': 'green', 'other': 'blue'}

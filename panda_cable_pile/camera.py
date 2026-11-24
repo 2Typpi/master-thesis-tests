@@ -66,7 +66,7 @@ class RGBDCameraMixin:
         if self.rgbd_light != 'ambient':
             self.rgbd_sensor.render_context.utils.create_default_light(self.rgbd_light == 'lit-shadows', wp.vec3f(*CAMERA_LIGHT_DIRECTION))
 
-        # Colours: cables show their *attribute* colour (neutral / uniform / role, see Panda.render_mode).
+        # Colours: cables show their attribute colour (neutral / uniform, see Panda.render_mode).
         n_shapes = self.cable_model.shape_count
         sensor_colors = np.ones((n_shapes, 4), dtype=np.float32)
         shape_bodies = self.cable_model.shape_body.numpy()

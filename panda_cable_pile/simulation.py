@@ -22,14 +22,35 @@ class Panda(SceneMixin, ControllerMixin, RGBDCameraMixin):
         robot_name = getattr(args, 'robot', None) or DEFAULT_ROBOT
         assert robot_name in ROBOTS, f'robot must be one of {tuple(ROBOTS)}'
         self.robot = ROBOTS[robot_name]
-        self.pull = getattr(args, 'pull', 'knot')
         self.grasp = getattr(args, 'grasp', 'friction')
         self.grasp_source = getattr(args, 'grasp_source', 'truth')  # 'truth' = simulator state, 'camera' = pixel + depth
         self.show_grasp_point = getattr(args, 'show_grasp_point', False)  # draw the grasp pixel on the saved camera image
         assert self.grasp_source in ('truth', 'camera'), self.grasp_source
-        self.num_cables = max(4, getattr(args, 'num_cables', 6))
+        self.spawn_mode = getattr(args, 'spawn', 'full')
+        assert self.spawn_mode in ('full', 'pile'), self.spawn_mode
+        min_cables = 1 if self.spawn_mode == 'pile' else 4
+        requested_cables = getattr(args, 'num_cables', 6)
+        if requested_cables < min_cables:
+            raise ValueError(f'--num-cables must be at least {min_cables} for --spawn {self.spawn_mode}')
+        self.num_cables = requested_cables
+        self.layout = getattr(args, 'layout', 'random')
+        assert self.layout in ('random', 'fixed'), self.layout
+        self.shapes = tuple(s.strip() for s in getattr(args, 'shapes', '').split(',') if s.strip()) if isinstance(getattr(args, 'shapes', ''), str) else tuple(getattr(args, 'shapes', ()))
+        self.target_name = getattr(args, 'target', None) or ('cable_0' if self.spawn_mode == 'pile' else None)
+        self.target_name_explicit = getattr(args, 'target', None) is not None
+        self.target_name_index = -1
+        if self.spawn_mode == 'full' and self.target_name:
+            raise ValueError('--target is only available with --spawn pile')
+        if self.spawn_mode == 'pile' and self.target_name:
+            if not self.target_name.startswith('cable_') or not self.target_name[6:].isdigit():
+                raise ValueError(f'pile target must be named cable_N, got {self.target_name!r}')
+            self.target_name_index = int(self.target_name[6:])
+            if self.target_name_index >= self.num_cables:
+                raise ValueError(f'target {self.target_name!r} is outside --num-cables={self.num_cables}')
         self.seed = getattr(args, 'seed', 0)
         self.settle_time = getattr(args, 'settle_time', 2.0)
+        if self.spawn_mode == 'pile':
+            self.settle_time = max(self.settle_time, 4.0)
         self.filter_mirrors = getattr(args, 'filter_mirrors', False)
         self.render_mode = getattr(args, 'render_mode', 'neutral')
         assert self.render_mode in RENDER_MODES, f'render_mode must be one of {RENDER_MODES}'
@@ -69,7 +90,7 @@ class Panda(SceneMixin, ControllerMixin, RGBDCameraMixin):
                 wp.launch(_drive_attached, dim=1, inputs=[self.state.body_q, self.hand_body, local, self.cable_state_0.body_q, self.cable_state_0.body_qd, seg_body])
             self.cable_state_0.clear_forces()
             self.cable_model.collide(self.cable_state_0, self.cable_contacts)
-            if self.PHASES[self.phase_idx][0] in ('close', 'pull'):
+            if self.PHASES[self.phase_idx][0] == 'close':
                 body0, body1, _, _, force_on_body1, count = self.cable_solver.collect_rigid_contact_forces(
                     self.cable_state_0, self.cable_contacts, SIM_DT
                 )

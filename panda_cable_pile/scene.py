@@ -9,13 +9,15 @@ import newton
 import newton.ik as ik
 
 from .constants import (
-    CABLE_RADIUS, YOUNGS_MODULUS, CABLE_MODULI,
-    BEND_SCALE, CABLE_MU, CABLE_KE, CABLE_KD, BEND_DAMPING, STRETCH_DAMPING,
-    CONTACT_GAP, HAND_MU, HAND_KE, COLOR_KNOT, COLOR_LINKED, COLOR_FREE, COLOR_OTHER,
-    SIM_ITERATIONS, FRICTION_EPS,
-    CABLE_PALETTE, UNIFORM_COLOR_NAME, ROLE_BY_LABEL, ROLE_DEFAULT, ROLE_COLOR_NAMES,
+    CABLE_RADIUS, YOUNGS_MODULUS, CABLE_BEND_SCALE, CURL_BEND_SCALE,
+    CABLE_MU, CABLE_KE, CABLE_KD, BEND_DAMPING, STRETCH_DAMPING,
+    CONTACT_GAP, HAND_MU, HAND_KE,
+    SIM_ITERATIONS, FRICTION_EPS, SHAPE_WEIGHTS, FILLER_LENGTH_SCALE,
+    STACKING_MARGIN, LAYOUT_YAW_JITTER,
+    LAYOUT_XY_JITTER, FREE_REACH_JITTER,
+    CABLE_PALETTE, UNIFORM_COLOR_NAME,
 )
-from .geometry import chain_points, free_cable_points, random_cable_points, _zero_mass
+from .geometry import chain_points, free_cable_points, random_cable_points, shape_points, _zero_mass
 from .kernels import quat_to_vec4
 from .robots import SEGMENT_LENGTH
 
@@ -91,46 +93,124 @@ class SceneMixin:
         self.model.joint_q.assign(q)
         newton.eval_fk(self.model, self.model.joint_q, self.model.joint_qd, self.state)
 
-    def _add_cable(self, builder, pts, label, youngs_modulus=YOUNGS_MODULUS):
+    def _add_cable(self, builder, pts, label, youngs_modulus=YOUNGS_MODULUS, bend_scale=None):
         stretch, bend = newton.utils.create_cable_stiffness_from_elastic_moduli(youngs_modulus, CABLE_RADIUS)
-        bend *= BEND_SCALE.get(label, 1.0)
+        bend *= CABLE_BEND_SCALE if bend_scale is None else bend_scale
         bodies, _ = builder.add_rod(positions=[wp.vec3(*p) for p in pts], radius=CABLE_RADIUS, bend_stiffness=bend, bend_damping=BEND_DAMPING, stretch_stiffness=stretch, stretch_damping=STRETCH_DAMPING, label=label)
         seg = float(np.mean(np.linalg.norm(np.diff(pts, axis=0), axis=1)))
         return (bodies, seg)
 
-    def _cable_attrs(self, label, role_rgb, attr_rng) -> dict:
-        """Visual attributes of one cable. ``role`` is simulator-internal; ``colour_name``/``rgb`` is what the camera shows.
-
-        Draw order follows the cable order, so a seed always gives the same colours. The draw happens in every
-        render mode, so switching modes never changes the colours of the other modes.
-        """
-        role = ROLE_BY_LABEL.get(label, ROLE_DEFAULT)
+    def _cable_attrs(self, attr_rng) -> dict:
+        """Choose seeded visual attributes, independently of simulator role."""
         names = list(CABLE_PALETTE)
         drawn = names[int(attr_rng.integers(len(names)))]
-        if self.render_mode == 'role':
-            return {'role': role, 'colour_name': ROLE_COLOR_NAMES[role], 'rgb': tuple(float(c) for c in role_rgb)}
         name = UNIFORM_COLOR_NAME if self.render_mode == 'uniform' else drawn
-        return {'role': role, 'colour_name': name, 'rgb': CABLE_PALETTE[name]}
+        return {'colour_name': name, 'rgb': CABLE_PALETTE[name]}
 
     def _build_cables(self, rng):
         sc = self.robot.scene
         center = np.array(sc.pile_center)
         n_seg = sc.cable_segments
-        chain, _ = chain_points(*sc.chain_origin, R=sc.chain_R, tail=sc.chain_tail, body_ab=sc.chain_body_ab, tail_c=sc.chain_tail_c, seg=SEGMENT_LENGTH)
-        if self.unlink_control:
-            chain['B'] = chain['B'] + np.array([sc.unlink_shift, 0.0, 0.0])
-            chain['C'] = chain['C'] + np.array([sc.unlink_shift, 0.0, 0.0])
-        knot_pts = chain['A']
-        free_pts = free_cable_points(center + np.array(sc.free_offset), length=sc.cable_length, n_segments=n_seg, reach=sc.free_reach)
-        specs = [(chain['A'], 'cable_A', COLOR_KNOT), (chain['B'], 'cable_B', COLOR_LINKED), (chain['C'], 'cable_C', COLOR_LINKED), (free_pts, 'cable_free', COLOR_FREE)]
-        self.grasp_info = {'knot': self._grasp_from_tail(knot_pts, -1), 'free': self._grasp_from_tail(free_pts, -1)}
-        keep_clear = [self.grasp_info[k]['point'][:2] for k in self.grasp_info]
-        for k in range(max(0, self.num_cables - 4)):
+        specs = []
+        self.grasp_info = {}
+        if self.spawn_mode == 'pile' and self.unlink_control:
+            raise ValueError('--unlink-control only applies to --spawn full')
+        if self.spawn_mode == 'full':
+            chain_rng = np.random.default_rng([self.seed, 3])
+            chain, _ = chain_points(*sc.chain_origin, R=sc.chain_R, tail=sc.chain_tail, body_ab=sc.chain_body_ab, tail_c=sc.chain_tail_c, seg=SEGMENT_LENGTH)
+            if self.layout == 'random':
+                yaw = chain_rng.uniform(-LAYOUT_YAW_JITTER, LAYOUT_YAW_JITTER)
+                offset = chain_rng.uniform(-LAYOUT_XY_JITTER, LAYOUT_XY_JITTER, 2)
+                mirror = -1.0 if chain_rng.integers(2) else 1.0
+                origin = np.asarray(sc.chain_origin) + offset
+                for key in chain:
+                    points = chain[key].copy()
+                    points[:, :2] -= np.asarray(sc.chain_origin)
+                    points[:, 0] *= mirror
+                    points[:, :2] = points[:, :2] @ np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]]).T
+                    chain[key] = points + np.array([origin[0], origin[1], 0.0])
+            if self.unlink_control:
+                chain['B'] = chain['B'] + np.array([sc.unlink_shift, 0.0, 0.0])
+                chain['C'] = chain['C'] + np.array([sc.unlink_shift, 0.0, 0.0])
+            free_reach = sc.free_reach
+            free_center = center + np.array(sc.free_offset)
+            if self.layout == 'random':
+                free_reach += chain_rng.uniform(-FREE_REACH_JITTER, FREE_REACH_JITTER)
+                free_center += chain_rng.uniform(-LAYOUT_XY_JITTER, LAYOUT_XY_JITTER, 2)
+            free_pts = free_cable_points(free_center, length=sc.cable_length, n_segments=n_seg, reach=free_reach)
+            chain_points_by_label = (chain['A'], chain['B'], chain['C'], free_pts)
+            chain_labels = ('cable_A', 'cable_B', 'cable_C', 'cable_free')
+            specs.extend((points, label, None, None, None) for points, label in zip(chain_points_by_label, chain_labels))
+            self.grasp_info = {'knot': self._grasp_from_tail(chain['A'], -1), 'free': self._grasp_from_tail(free_pts, -1)}
+
+        filler_count = self.num_cables if self.spawn_mode == 'pile' else max(0, self.num_cables - 4)
+        requested_shapes = self.shapes or tuple(SHAPE_WEIGHTS)
+        unknown = set(requested_shapes) - set(SHAPE_WEIGHTS)
+        if unknown:
+            raise ValueError(f'unknown shapes {sorted(unknown)}; choose from {sorted(SHAPE_WEIGHTS)}')
+        if filler_count and not requested_shapes:
+            raise ValueError('at least one shape must be selected')
+        shape_weights = np.array([SHAPE_WEIGHTS[k] for k in requested_shapes], dtype=float)
+        if not np.isfinite(shape_weights).all() or np.any(shape_weights <= 0.0):
+            raise ValueError('shape weights must be finite and positive')
+        shape_weights /= shape_weights.sum()
+        # Generate the target first so its graspable tail can be kept clear of other cables.
+        target_idx = self.target_name_index if self.spawn_mode == 'pile' else -1
+        order = ([target_idx] + [k for k in range(filler_count) if k != target_idx]) if target_idx >= 0 else list(range(filler_count))
+        target_grasp_xy = None
+        keep_clear_xy = [info['point'][:2] for info in self.grasp_info.values()]
+        placed_points = [spec[0] for spec in specs if spec[1] in ('cable_A', 'cable_B', 'cable_C', 'cable_free')]
+        cursor = 0.078 if self.spawn_mode == 'full' else CABLE_RADIUS + 0.002
+        filler_specs = {}
+        for k in order:
+            cable_rng = np.random.default_rng([self.seed, 2, k])
+            length = sc.cable_length * float(cable_rng.uniform(*FILLER_LENGTH_SCALE)) if self.layout == 'random' else sc.cable_length
+            spread = sc.pile_spread if self.spawn_mode == 'pile' else sc.random_spread
+            kind = str(cable_rng.choice(requested_shapes, p=shape_weights))
+            accepted = None
             for _ in range(50):
-                pts = random_cable_points(rng, center, z0=0.09 + 0.014 * k, length=sc.cable_length, n_segments=n_seg, spread=sc.random_spread)
-                if all((np.min(np.linalg.norm(pts[:, :2] - c, axis=1)) > 0.06 for c in keep_clear)):
+                z0 = 0.09 + 0.014 * k if self.layout == 'fixed' and not self.shapes else cursor + STACKING_MARGIN
+                if self.layout == 'fixed' and not self.shapes:
+                    points = random_cable_points(cable_rng, center, z0=z0, length=length, spread=sc.random_spread, noise_sigma=0.12)
+                    extent, params = 0.0, {'kind': 'wander', 'noise_sigma': 0.12}
+                else:
+                    points, extent, params = shape_points(kind, cable_rng, center, z0, length, spread)
+                    if params.get('fallback_from'):
+                        kind = params['kind']
+                if self.layout == 'fixed' and not self.shapes:
+                    accepted = (points, extent, params)
                     break
-            specs.append((pts, f'cable_{k}', COLOR_OTHER))
+                target_clear = k == target_idx or target_grasp_xy is None or np.min(np.linalg.norm(points[:, :2] - target_grasp_xy, axis=1)) > 0.06
+                named_clear = not keep_clear_xy or all(np.min(np.linalg.norm(points[:, :2] - point, axis=1)) > 0.06 for point in keep_clear_xy)
+                layer_clear = all(
+                    np.min(np.linalg.norm(points[:, None, :2] - other[None, :, :2], axis=2)) > 0.018
+                    for other in placed_points
+                )
+                if target_clear and named_clear and layer_clear:
+                    accepted = (points, extent, params)
+                    break
+            if accepted is None:
+                accepted = (points, extent, params)
+            points, extent, params = accepted
+            params['kind'] = kind
+            if self.layout == 'fixed' and not self.shapes:
+                params = {'kind': 'wander', 'noise_sigma': 0.12}
+            else:
+                params = {**params, 'kind': kind}
+            if k == target_idx:
+                points = self._place_reachable_target(points, sc, cable_rng)
+                target_grasp_xy = points[-4, :2].copy()
+            else:
+                points[:, :2] += cable_rng.uniform(-spread, spread, 2)
+            if self.layout != 'fixed' or self.shapes:
+                placed_points.append(points)
+            if self.layout == 'fixed' and not self.shapes:
+                cursor = 0.09 + 0.014 * k
+            else:
+                cursor += max(extent, 0.002) + STACKING_MARGIN
+            bend_scale = CURL_BEND_SCALE if kind == 'curl' else CABLE_BEND_SCALE
+            filler_specs[k] = (points, f'cable_{k}', None, bend_scale, {'kind': kind, **params})
+        specs.extend(filler_specs[k] for k in range(filler_count))
         builder = newton.ModelBuilder()
         builder.default_shape_cfg.ke = CABLE_KE
         builder.default_shape_cfg.kd = CABLE_KD
@@ -138,10 +218,10 @@ class SceneMixin:
         builder.rigid_gap = CONTACT_GAP
         self.cables = []
         attr_rng = np.random.default_rng([self.seed, 1])  # separate stream: colours must not change the pile layout
-        for pts, label, colour in specs:
-            modulus = CABLE_MODULI.get(label, YOUNGS_MODULUS)
-            bodies, seg = self._add_cable(builder, pts, label, modulus)
-            self.cables.append({'name': label, 'bodies': bodies, 'seg': seg, 'colour': colour, 'pts0': pts, 'attrs': self._cable_attrs(label, colour, attr_rng)})
+        for pts, label, custom_modulus, bend_scale, shape in specs:
+            modulus = custom_modulus if custom_modulus is not None else YOUNGS_MODULUS
+            bodies, seg = self._add_cable(builder, pts, label, modulus, bend_scale)
+            self.cables.append({'name': label, 'bodies': bodies, 'seg': seg, 'pts0': pts, 'shape': shape, 'attrs': self._cable_attrs(attr_rng)})
         self._add_hand_mirrors(builder)
         builder.add_ground_plane()
         builder.color()
@@ -164,6 +244,27 @@ class SceneMixin:
             self.capsule_buffers.append((wp.empty(n, dtype=wp.transform), wp.full(n, wp.vec3(CABLE_RADIUS, CABLE_RADIUS, 0.5 * c['seg']), dtype=wp.vec3), wp.full(n, wp.vec3(*c['attrs']['rgb']), dtype=wp.vec3)))
         self.sim_time = 0.0
         self.frame = 0
+
+    @staticmethod
+    def _place_reachable_target(points, scene, rng):
+        """Place the selected cable's grasp tail near the pile center and pull it outward."""
+        points = points.copy()
+        arm_xy = np.asarray(scene.base_pos[:2], dtype=float)
+        pile_center = np.asarray(scene.pile_center, dtype=float)
+        outward = pile_center - arm_xy
+        outward /= max(np.linalg.norm(outward), 1e-9)
+        start_radius = 0.215 if scene.cable_length < 0.2 else 0.53
+        target_xy = arm_xy + start_radius * outward + rng.uniform(-0.008, 0.008, 2)
+        pull_direction = -outward
+        direction = points[-4, :2] - points[-7, :2]
+        direction /= max(np.linalg.norm(direction), 1e-9)
+        delta = np.arctan2(pull_direction[1], pull_direction[0]) - np.arctan2(direction[1], direction[0])
+        rotation = np.array([[np.cos(delta), -np.sin(delta)], [np.sin(delta), np.cos(delta)]])
+        offsets = points[:, :2] - points[-4, :2]
+        grasp_index = len(points) - 4
+        pivot = offsets[grasp_index]
+        points[:, :2] = (offsets - pivot) @ rotation.T + target_xy + pivot @ rotation.T
+        return points
 
     @staticmethod
     def _grasp_from_tail(pts: np.ndarray, end_index: int) -> dict:
