@@ -26,36 +26,28 @@ class Panda(SceneMixin, ControllerMixin, RGBDCameraMixin):
         self.grasp_source = getattr(args, 'grasp_source', 'truth')  # 'truth' = simulator state, 'camera' = pixel + depth
         self.show_grasp_point = getattr(args, 'show_grasp_point', False)  # draw the grasp pixel on the saved camera image
         assert self.grasp_source in ('truth', 'camera'), self.grasp_source
-        self.spawn_mode = getattr(args, 'spawn', 'full')
-        assert self.spawn_mode in ('full', 'pile'), self.spawn_mode
-        min_cables = 1 if self.spawn_mode == 'pile' else 4
-        requested_cables = getattr(args, 'num_cables', 6)
-        if requested_cables < min_cables:
-            raise ValueError(f'--num-cables must be at least {min_cables} for --spawn {self.spawn_mode}')
-        self.num_cables = requested_cables
+        self.num_cables = getattr(args, 'num_cables', 6)
+        if self.num_cables < 1:
+            raise ValueError('--num-cables must be at least 1')
         self.layout = getattr(args, 'layout', 'random')
         assert self.layout in ('random', 'fixed'), self.layout
         self.shapes = tuple(s.strip() for s in getattr(args, 'shapes', '').split(',') if s.strip()) if isinstance(getattr(args, 'shapes', ''), str) else tuple(getattr(args, 'shapes', ()))
-        self.target_name = getattr(args, 'target', None) or ('cable_0' if self.spawn_mode == 'pile' else None)
-        self.target_name_explicit = getattr(args, 'target', None) is not None
-        self.target_name_index = -1
-        if self.spawn_mode == 'full' and self.target_name:
-            raise ValueError('--target is only available with --spawn pile')
-        if self.spawn_mode == 'pile' and self.target_name:
-            if not self.target_name.startswith('cable_') or not self.target_name[6:].isdigit():
-                raise ValueError(f'pile target must be named cable_N, got {self.target_name!r}')
-            self.target_name_index = int(self.target_name[6:])
-            if self.target_name_index >= self.num_cables:
-                raise ValueError(f'target {self.target_name!r} is outside --num-cables={self.num_cables}')
+        self.target_name = getattr(args, 'target', None) or 'cable_0'
+        if not self.target_name.startswith('cable_') or not self.target_name[6:].isdigit():
+            raise ValueError(f'target must be named cable_N, got {self.target_name!r}')
+        target_index = int(self.target_name[6:])
+        if target_index >= self.num_cables:
+            raise ValueError(f'target {self.target_name!r} is outside --num-cables={self.num_cables}')
         self.seed = getattr(args, 'seed', 0)
-        self.settle_time = getattr(args, 'settle_time', 2.0)
-        if self.spawn_mode == 'pile':
-            self.settle_time = max(self.settle_time, 4.0)
+        self.settle_time = max(getattr(args, 'settle_time', 2.0), 4.0)
         self.filter_mirrors = getattr(args, 'filter_mirrors', False)
+        self.box_enabled = not getattr(args, 'no_box', False)
+        self.box_filter_hand = getattr(args, 'box_filter_hand', False)
+        self.track_box_contacts = False  # set True to fill ``hand_box_contacts`` (phase -> substeps with a hand-wall contact)
+        self.hand_box_contacts = {}
         self.render_mode = getattr(args, 'render_mode', 'neutral')
         assert self.render_mode in RENDER_MODES, f'render_mode must be one of {RENDER_MODES}'
         self.camera_options = {k: getattr(args, k) for k in ('camera_height', 'camera_fov', 'camera_light', 'camera_table', 'camera_size') if getattr(args, k, None) is not None}
-        self.unlink_control = getattr(args, 'unlink_control', False)
         self.device = viewer.device if hasattr(viewer, 'device') else wp.get_device()
         self._build_panda()
         self._setup_ik()
@@ -68,10 +60,9 @@ class Panda(SceneMixin, ControllerMixin, RGBDCameraMixin):
         """Rebuild the pile for ``seed`` and restart the controller."""
         if seed is not None:
             self.seed = seed
-        rng = np.random.default_rng(self.seed)
         self.joint_q_ik.assign(np.array([self.robot.home_q], dtype=np.float32))
         self.set_arm(self.robot.grip_open)
-        self._build_cables(rng)
+        self._build_cables()
         self._init_controller()
 
     def apply_command(self, tcp, yaw, width):
@@ -90,6 +81,8 @@ class Panda(SceneMixin, ControllerMixin, RGBDCameraMixin):
                 wp.launch(_drive_attached, dim=1, inputs=[self.state.body_q, self.hand_body, local, self.cable_state_0.body_q, self.cable_state_0.body_qd, seg_body])
             self.cable_state_0.clear_forces()
             self.cable_model.collide(self.cable_state_0, self.cable_contacts)
+            if self.track_box_contacts:
+                self._count_hand_box_contacts()
             if self.PHASES[self.phase_idx][0] == 'close':
                 body0, body1, _, _, force_on_body1, count = self.cable_solver.collect_rigid_contact_forces(
                     self.cable_state_0, self.cable_contacts, SIM_DT
@@ -103,6 +96,19 @@ class Panda(SceneMixin, ControllerMixin, RGBDCameraMixin):
                 )
             self.cable_solver.step(self.cable_state_0, self.cable_state_1, self.cable_control, self.cable_contacts, SIM_DT)
             self.cable_state_0, self.cable_state_1 = (self.cable_state_1, self.cable_state_0)
+
+    def _count_hand_box_contacts(self):
+        """Count substeps with a hand-mirror vs box-wall contact, per phase (diagnostic; syncs the contact arrays, so it is opt-in)."""
+        n = int(self.cable_contacts.rigid_contact_count.numpy()[0])
+        if n == 0 or not self.box_shapes:
+            return
+        s0 = self.cable_contacts.rigid_contact_shape0.numpy()[:n]
+        s1 = self.cable_contacts.rigid_contact_shape1.numpy()[:n]
+        walls, mirrors = np.asarray(self.box_shapes), np.asarray(self.mirror_shapes)
+        hit = (np.isin(s0, walls) & np.isin(s1, mirrors)) | (np.isin(s1, walls) & np.isin(s0, mirrors))
+        if hit.any():
+            phase = self.PHASES[self.phase_idx][0]
+            self.hand_box_contacts[phase] = self.hand_box_contacts.get(phase, 0) + 1
 
     def step(self):
         if self.PHASES[self.phase_idx][0] == 'settle':
@@ -135,3 +141,11 @@ class Panda(SceneMixin, ControllerMixin, RGBDCameraMixin):
             seg = np.linalg.norm(np.diff(p, axis=0), axis=1)
             assert (np.abs(seg - c['seg']) < 0.1 * c['seg']).all(), f"{c['name']}: segment length off by >10%"
             assert p[:, 2].min() > -0.02, f"{c['name']} went through the ground"
+        if self.box_enabled:
+            # The pulled cable is lifted out of the box (and dropped outside it on the SO-101) on purpose; the rest must stay in.
+            lo, hi = self._box_inner_rect()
+            for c in self.cables:
+                if c['name'] == self.target_name:
+                    continue
+                xy = q[c['bodies'], :2]
+                assert (xy >= lo - 0.5 * CABLE_RADIUS).all() and (xy <= hi + 0.5 * CABLE_RADIUS).all(), f"{c['name']} left the box"

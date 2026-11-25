@@ -27,16 +27,7 @@ class ScenePreset:
     base_pos: tuple = (0.0, 0.0, 0.0)
     pile_center: tuple = (0.0, 0.0)
     cable_length: float = 0.5
-    chain_origin: tuple = (-0.03, 0.0)  # (x0, y0) of the interlocked A-B-C chain
-    chain_R: float = 0.03  # eye radius
-    chain_tail: float = 0.2
-    chain_body_ab: float = 0.11
-    chain_tail_c: float = 0.12
-    free_offset: tuple = (0.11, -0.03)  # free cable position relative to the pile centre
-    free_reach: float = 0.2  # how far the free cable's exposed end sticks out along +y
-    random_spread: float = 0.07
     pile_spread: float = 0.07
-    unlink_shift: float = 0.12
     pregrasp_height: float = 0.12
     grasp_height: float = 0.008
     lift_height: float = 0.30
@@ -44,11 +35,13 @@ class ScenePreset:
     dropoff_height: float | None = None
     retreat_rise: float = 0.15
     viewer_camera: tuple = (0.75, -0.85, 0.55)  # interactive viewer eye position
-
-    @property
-    def cable_segments(self) -> int:
-        return int(round(self.cable_length / SEGMENT_LENGTH))
-
+    # box_inner: inner (x, y) size centred on ``box_center``.
+    # box_grasp_clearance: keeps the grasp point away from them
+    # so the open jaws and the hand fit between the target and a wall.
+    box_center: tuple = (0.39, 0.0)
+    box_inner: tuple = (0.73, 0.74)
+    box_wall_height: float = 0.04
+    box_grasp_clearance: float = 0.04
 
 @dataclass(frozen=True)
 class RobotSpec:
@@ -159,22 +152,17 @@ SO101 = RobotSpec(
     scene=ScenePreset(
         base_pos=(-0.17, 0.0, 0.0),
         cable_length=0.15,
-        chain_R=0.02,
-        chain_tail=0.12,
-        chain_body_ab=0.07,
-        chain_tail_c=0.08,
-        free_offset=(0.05, -0.02),
-        free_reach=0.12,
-        random_spread=0.04,
         pile_spread=0.025,
-        unlink_shift=0.08,
         pregrasp_height=0.05,
         grasp_height=0.010,
         lift_height=0.15,
-        dropoff_offset=(0.10, 0.15),
+        dropoff_offset=(0.10, 0.25),  # left of the box (inner y +-0.165), still inside the arm's reach
         dropoff_height=0.05,
         retreat_rise=0.03,
         viewer_camera=(0.4, -0.45, 0.3),
+        box_center=(0.1085, 0.0),
+        box_inner=(0.217, 0.33),
+        box_wall_height=0.03,
     ),
     yaw_period=np.pi,
     roll_dof=4,

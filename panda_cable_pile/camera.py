@@ -19,7 +19,7 @@ from . import projection
 from .perception import PixelToWorld
 from .constants import (
     CAMERA_POSITION, CAMERA_QUAT_XYZW, CAMERA_FOV_Y_DEG, CAMERA_SIZE,
-    CAMERA_LIGHT_DIRECTION, CAMERA_TABLE_COLOR,
+    CAMERA_LIGHT_DIRECTION, CAMERA_TABLE_COLOR, CAMERA_BOX_COLOR,
 )
 
 NO_HIT_SHAPE_ID = 0xFFFFFFFF
@@ -33,6 +33,7 @@ class Capture:
     depth: np.ndarray  # float32 ray-hit distance [m]; 0 = no hit
     instance: np.ndarray  # int16 cable index into ``Panda.cables``; -1 = background / non-cable
     segment: np.ndarray  # int16 segment index along that cable; -1 where instance == -1
+    box: np.ndarray  # bool (H, W) pixels whose first hit is a box wall
     normal: np.ndarray  # float32 (H, W, 3) world-space surface normal; 0 where no hit
     K: np.ndarray  # 3x3 intrinsics (index coordinates)
     T_world_cam: np.ndarray  # 4x4 camera-to-world
@@ -72,6 +73,9 @@ class RGBDCameraMixin:
         shape_bodies = self.cable_model.shape_body.numpy()
         self.rgbd_shape_cable = np.full(n_shapes, -1, dtype=np.int16)
         self.rgbd_shape_segment = np.full(n_shapes, -1, dtype=np.int16)
+        self.rgbd_shape_box = np.zeros(n_shapes, dtype=bool)
+        if getattr(self, 'box_shapes', None):
+            self.rgbd_shape_box[np.asarray(self.box_shapes, dtype=np.int64)] = True
         body_to_cable = {int(b): (k, i) for k, cable in enumerate(self.cables) for i, b in enumerate(cable['bodies'])}
         for shape_id, body_id in enumerate(shape_bodies):
             hit = body_to_cable.get(int(body_id))
@@ -83,6 +87,8 @@ class RGBDCameraMixin:
             sensor_colors[shape_id, :3] = np.asarray(self.cables[k]['attrs']['rgb'], dtype=np.float32)
         for plane in plane_ids:
             sensor_colors[plane, :3] = CAMERA_TABLE_COLOR
+        for wall in getattr(self, 'box_shapes', []):
+            sensor_colors[wall, :3] = CAMERA_BOX_COLOR  # instance/segment stay -1: the box is background
         self.rgbd_sensor.render_context.shape_colors = wp.array(sensor_colors, dtype=wp.vec4f, device=self.device)
 
         self.rgbd_K = projection.intrinsics(self.rgbd_width, self.rgbd_height, math.radians(self.rgbd_fov_y_deg))
@@ -135,10 +141,11 @@ class RGBDCameraMixin:
         safe = np.where(hit, shape, 0).astype(np.int64)
         instance = np.where(hit, self.rgbd_shape_cable[safe], -1).astype(np.int16)
         segment = np.where(hit, self.rgbd_shape_segment[safe], -1).astype(np.int16)
+        box = hit & self.rgbd_shape_box[safe]
         lin, ang = self.max_cable_speed()
         at_rest = getattr(self, 'settled_at_rest', None)
         return Capture(
-            rgb=rgb, depth=depth, instance=instance, segment=segment,
+            rgb=rgb, depth=depth, instance=instance, segment=segment, box=box,
             normal=self.rgbd_normals.numpy()[0, 0].astype(np.float32),
             K=self.rgbd_K.copy(), T_world_cam=self.rgbd_T_world_cam.copy(), fov_y_deg=self.rgbd_fov_y_deg,
             sim_time=float(self.sim_time), at_rest=at_rest, max_cable_speed=(lin, ang),
@@ -182,9 +189,10 @@ class RGBDCameraMixin:
         preview_scale = {'method': 'ray_distance_percentile', 'range_percentile': [3, 97]}
         if self.rgbd_table:
             # Ray distance includes the extra distance to off-axis pixels, even on a perfectly flat table.
-            # Flatten the plane to one neutral gray and map *only cable pixels* by world height above z=0.
-            # This makes the preview show cable relief instead of the table's radial ray-distance gradient.
-            table = valid & (cap.instance < 0)
+            # Flatten the plane, but shade both cables and box walls by world height so the box is visible
+            # rather than being merged into the table's background mask.
+            box = valid & cap.box
+            table = valid & (cap.instance < 0) & ~cap.box
             cables = valid & (cap.instance >= 0)
             depth_gray[table] = 24
             if cables.any():
@@ -194,14 +202,19 @@ class RGBDCameraMixin:
                 lo, hi = np.percentile(height, [5, 95])
                 if hi <= lo:
                     hi = lo + 1e-6
-                # Keep a dark-to-bright span for the cables; height above the table, not camera ray length,
-                # determines brightness. The table remains a constant dark gray reference.
                 depth_gray[ys, xs] = (50.0 + 185.0 * np.clip((height - lo) / (hi - lo), 0.0, 1.0)).astype(np.uint8)
-                preview_scale = {
-                    'method': 'table_flat_cable_world_height', 'cable_height_percentile': [5, 95],
-                    'cable_height_range_m': [float(lo), float(hi)], 'table_gray': 24,
-                    'cable_gray_range': [50, 235],
-                }
+            if box.any():
+                ys, xs = np.nonzero(box)
+                xyz = projection.unproject(xs, ys, cap.depth[ys, xs], cap.T_world_cam, cap.K)
+                wall_height = max(float(self.robot.scene.box_wall_height), 1e-6)
+                depth_gray[ys, xs] = (55.0 + 160.0 * np.clip(xyz[:, 2] / wall_height, 0.0, 1.0)).astype(np.uint8)
+            preview_scale = {
+                'method': 'table_flat_geometry_world_height', 'cable_height_percentile': [5, 95],
+                'cable_height_range_m': [float(lo), float(hi)] if cables.any() else None,
+                'table_gray': 24, 'cable_gray_range': [50, 235],
+                'box_height_range_m': [0.0, float(self.robot.scene.box_wall_height)] if box.any() else None,
+                'box_gray_range': [55, 215],
+            }
         elif valid.any():
             near, far = np.percentile(cap.depth[valid], [3, 97])
             if far <= near:

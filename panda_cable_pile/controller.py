@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025 The Newton Developers
 # SPDX-License-Identifier: Apache-2.0
 
-"""Scripted grasp/pull controller and pile metrics."""
+"""Scripted grasp/pull controller for cable piles."""
 
 import numpy as np
 import warp as wp
@@ -83,10 +83,6 @@ class ControllerMixin:
             wrist_roll = float(self.joint_q_ik.numpy()[0][self.robot.roll_dof])
             initial_yaw = wrist_roll + azimuth + self.robot.roll_offset
         self.cmd = (initial_tcp, initial_yaw, self.FINGER_OPEN)
-        self.metrics_before = None
-        self.metrics_after = None
-        self.links_after = None
-        self.links_before = None
 
     def max_cable_speed(self) -> tuple[float, float]:
         """(max linear [m/s], max angular [rad/s]) body speed over all non-kinematic cable bodies."""
@@ -102,15 +98,14 @@ class ControllerMixin:
         return q[cable['bodies'], :3]
 
     def _plan_grasp(self):
-        target_name = self.target_name or ('cable_A' if self.spawn_mode == 'full' else 'cable_0')
-        cable = self.cable_by_name(target_name)
+        cable = self.cable_by_name(self.target_name)
         starts = self.cable_starts(cable)
         n = len(starts)
         point = starts[n - 4].copy()
         direction = starts[n - 4] - starts[n - 7]
         direction[2] = 0.0
         direction /= np.linalg.norm(direction)
-        point[2] = starts[n - 4, 2] if self.spawn_mode == 'pile' else self.GRASP_HEIGHT
+        point[2] = starts[n - 4, 2]
         self.target = {'cable': cable, 'point': point, 'dir': direction, 'seg_index': n - 4}
         if self.grasp_source == 'camera' or self.show_grasp_point:
             u, v = self.world_to_pixel(starts[n - 4])
@@ -128,8 +123,6 @@ class ControllerMixin:
         if yaw_period is not None:
             target_yaw += round((self.cmd[1] - target_yaw) / yaw_period) * yaw_period
         self.target['yaw'] = target_yaw
-        self.metrics_before = self.pile_metrics()
-        self.links_before = self.link_distances()
 
     def update_grip_force(self, body0, body1, force_on_body1, normals, count):
         """Update per-finger normal force and stop/recover closing at the force target."""
@@ -281,9 +274,7 @@ class ControllerMixin:
             self.home_tcp = self.tcp_position()
             self.home_yaw = self.cmd[1]
         elif new == 'descend':
-            before = (self.metrics_before, self.links_before)
             self._plan_grasp()
-            self.metrics_before, self.links_before = before
 
     def _attach_segment(self):
         seg_body = self.target['cable']['bodies'][self.target['seg_index']]
@@ -296,34 +287,3 @@ class ControllerMixin:
         T = self.target
         start = self.cable_starts(T['cable'])[T['seg_index']]
         return float(np.linalg.norm(start - self.tcp_position()))
-
-    def cable_metrics(self, cable) -> dict:
-        """End-to-end distance / length of one cable."""
-        p = self.cable_starts(cable)
-        length = cable['seg'] * (len(p) - 1)
-        e2e = float(np.linalg.norm(p[-1] - p[0]))
-        return {'ratio': e2e / length, 'e2e': e2e, 'length': length}
-
-    def centroids(self) -> dict:
-        """Centroid [x, y, z] of every cable, by name."""
-        return {c['name']: self.cable_starts(c).mean(axis=0) for c in self.cables}
-
-    def pile_metrics(self) -> dict:
-        """Per-cable centroid positions, used to see which cables a pull dragged along."""
-        metrics = {'centroids': self.centroids()}
-        knot = next((c for c in self.cables if c['name'] == 'cable_A'), None)
-        if knot is not None:
-            metrics['A'] = self.cable_metrics(knot)
-        return metrics
-
-    def link_distances(self) -> dict:
-        """Closest approaches for links that exist; pile-only scenes have no links."""
-        cables = {c['name']: c for c in self.cables}
-        pairs = (('cable_A', 'cable_B', 'A-B'), ('cable_B', 'cable_C', 'B-C'))
-        distances = {}
-        for a_name, b_name, key in pairs:
-            if a_name not in cables or b_name not in cables:
-                continue
-            a, b = self.cable_starts(cables[a_name]), self.cable_starts(cables[b_name])
-            distances[key] = float(np.linalg.norm(a[:, None] - b[None], axis=2).min())
-        return distances

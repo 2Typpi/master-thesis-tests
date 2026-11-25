@@ -33,11 +33,7 @@ CABLE_RADIUS = 0.004
 
 CABLE_LENGTH = 0.5
 
-CABLE_SEGMENTS = 60
-
-KNOT_SEGMENTS = 60
-
-# Shared material settings for every cable (the values previously used by cable_free).
+# Shared material settings for every cable.
 YOUNGS_MODULUS = 80000000.0
 CABLE_BEND_SCALE = 0.1
 CURL_BEND_SCALE = 0.01  # curled-shape cables are 10x easier to bend than the rest
@@ -46,11 +42,8 @@ CURL_BEND_SCALE = 0.01  # curled-shape cables are 10x easier to bend than the re
 SHAPE_WEIGHTS = {'straight': 1.0, 'wander': 1.0, 'arc': 1.0, 'sine': 1.0, 'curl': 1.0}
 CURL_TURNS = (1.0, 2.5)
 CURL_RADIUS_SCALE = (0.025, 0.06)  # multiplied by length / CABLE_LENGTH, with a cable-radius minimum
-FILLER_LENGTH_SCALE = (0.6, 1.3)
+FILLER_LENGTH_SCALE = (0.8, 1.4)
 STACKING_MARGIN = 0.012
-LAYOUT_YAW_JITTER = np.radians(15.0)
-LAYOUT_XY_JITTER = 0.03
-FREE_REACH_JITTER = 0.03
 
 CABLE_MU = 3.0
 
@@ -68,16 +61,22 @@ CONTACT_GAP = 0.004
 
 HAND_MU = 3.0
 
+# --- Cable box (static tray that keeps the pile in one place; sizes per robot live in ScenePreset) ---
+BOX_WALL_THICKNESS = 0.012  # [m]
+BOX_FIT_MARGIN = 0.002  # [m] extra gap between a fitted cable's surface and the inner wall face
+BOX_DROPOFF_CLEARANCE = 0.04  # [m] the drop-off point must be at least this far outside the box
+
 HAND_KE = 10000.0
 GRIP_TARGET_NORMAL_FORCE = 25.0  # N normal force per finger
 
 # --- RGB-D camera defaults (overridable through Panda(args) / _setup_rgbd_camera) ---
-CAMERA_POSITION = (0.0, 0.0, 0.8)
+CAMERA_POSITION = (0.1, 0.0, 0.5)
 CAMERA_QUAT_XYZW = (0.0, 0.0, 0.0, 1.0)  # identity: looks straight down (-z)
 CAMERA_FOV_Y_DEG = 55.0  # VERTICAL field of view (Newton convention)
-CAMERA_SIZE = (1280, 960)  # (width, height)
+CAMERA_SIZE = (960, 960)  # (width, height)
 CAMERA_LIGHT_DIRECTION = (-0.57735026, 0.57735026, -0.57735026)
 CAMERA_TABLE_COLOR = (0.55, 0.5, 0.42)
+CAMERA_BOX_COLOR = (0.35, 0.28, 0.2)
 
 # --- Visual attributes of cables, independent of the simulator role ---
 # 'neutral': seeded per-cable colours, uncorrelated with role.
@@ -89,5 +88,15 @@ CABLE_PALETTE = {
     'green': (0.10, 0.65, 0.15),
     'black': (0.08, 0.08, 0.08),
     'white': (0.95, 0.95, 0.95),
+    'orange': (0.95, 0.38, 0.06),
+    'yellow': (0.95, 0.78, 0.08),
+    'purple': (0.55, 0.22, 0.78),
+    'pink': (0.94, 0.32, 0.58),
+    'cyan': (0.05, 0.72, 0.78),
+    'lime': (0.55, 0.82, 0.12),
+    'brown': (0.48, 0.27, 0.12),
+    'navy': (0.08, 0.14, 0.42),
+    'teal': (0.04, 0.48, 0.42),
+    'magenta': (0.78, 0.10, 0.65),
 }
 UNIFORM_COLOR_NAME = 'white'
