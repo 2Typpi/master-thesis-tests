@@ -4,3 +4,5 @@ __pycache__/
 rgbd_out/
 data/
 plans/
+vlm_eval/results/plots/
+vlm_eval/results/*.csv
