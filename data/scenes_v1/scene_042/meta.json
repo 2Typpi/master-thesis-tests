@@ -1,0 +1,219 @@
+{
+  "seed": 42,
+  "render_mode": "neutral",
+  "size": [
+    960,
+    960
+  ],
+  "K": [
+    [
+      922.0714209461597,
+      0.0,
+      480.0
+    ],
+    [
+      0.0,
+      922.0714209461597,
+      480.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "T_world_cam": [
+    [
+      1.0,
+      0.0,
+      0.0,
+      0.1
+    ],
+    [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0,
+      0.5
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "fov_y_deg": 55.0,
+  "depth_semantics": "ray-hit distance [m] from camera centre; 0 = no hit",
+  "depth_preview": {
+    "method": "table_flat_geometry_world_height",
+    "cable_height_percentile": [
+      5,
+      95
+    ],
+    "cable_height_range_m": [
+      0.006081834024436522,
+      0.022635754971944744
+    ],
+    "table_gray": 24,
+    "cable_gray_range": [
+      50,
+      235
+    ],
+    "box_height_range_m": [
+      0.0,
+      0.03
+    ],
+    "box_gray_range": [
+      55,
+      215
+    ]
+  },
+  "sim_time": 1.4499999999999997,
+  "at_rest": true,
+  "max_cable_speed": [
+    0.0007063150405883789,
+    0.08566080778837204
+  ],
+  "camera": {
+    "light": "lit",
+    "table": true
+  },
+  "cables": [
+    {
+      "index": 0,
+      "name": "cable_0",
+      "n_segments": 18,
+      "attrs": {
+        "colour_name": "salmon",
+        "rgb": [
+          0.98,
+          0.55,
+          0.5
+        ]
+      }
+    },
+    {
+      "index": 1,
+      "name": "cable_1",
+      "n_segments": 20,
+      "attrs": {
+        "colour_name": "white",
+        "rgb": [
+          0.95,
+          0.95,
+          0.95
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "name": "cable_2",
+      "n_segments": 20,
+      "attrs": {
+        "colour_name": "maroon",
+        "rgb": [
+          0.45,
+          0.05,
+          0.12
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "name": "cable_3",
+      "n_segments": 15,
+      "attrs": {
+        "colour_name": "pink",
+        "rgb": [
+          0.94,
+          0.32,
+          0.58
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "name": "cable_4",
+      "n_segments": 20,
+      "attrs": {
+        "colour_name": "black",
+        "rgb": [
+          0.08,
+          0.08,
+          0.08
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "name": "cable_5",
+      "n_segments": 24,
+      "attrs": {
+        "colour_name": "magenta",
+        "rgb": [
+          0.78,
+          0.1,
+          0.65
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "name": "cable_6",
+      "n_segments": 23,
+      "attrs": {
+        "colour_name": "lime",
+        "rgb": [
+          0.55,
+          0.82,
+          0.12
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "name": "cable_7",
+      "n_segments": 26,
+      "attrs": {
+        "colour_name": "lavender",
+        "rgb": [
+          0.72,
+          0.65,
+          0.95
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "name": "cable_8",
+      "n_segments": 23,
+      "attrs": {
+        "colour_name": "cyan",
+        "rgb": [
+          0.05,
+          0.72,
+          0.78
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "name": "cable_9",
+      "n_segments": 25,
+      "attrs": {
+        "colour_name": "purple",
+        "rgb": [
+          0.55,
+          0.22,
+          0.78
+        ]
+      }
+    }
+  ]
+}

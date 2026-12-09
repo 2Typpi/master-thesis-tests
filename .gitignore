@@ -2,7 +2,10 @@
 .agents/
 __pycache__/
 rgbd_out/
-data/
+*pred*.png
+*.log
+palette.png
+DONE
 plans/
 vlm_eval/results/plots/
 vlm_eval/results/*.csv

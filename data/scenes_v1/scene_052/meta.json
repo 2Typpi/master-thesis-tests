@@ -1,0 +1,154 @@
+{
+  "seed": 52,
+  "render_mode": "neutral",
+  "size": [
+    960,
+    960
+  ],
+  "K": [
+    [
+      922.0714209461597,
+      0.0,
+      480.0
+    ],
+    [
+      0.0,
+      922.0714209461597,
+      480.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "T_world_cam": [
+    [
+      1.0,
+      0.0,
+      0.0,
+      0.1
+    ],
+    [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0,
+      0.5
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "fov_y_deg": 55.0,
+  "depth_semantics": "ray-hit distance [m] from camera centre; 0 = no hit",
+  "depth_preview": {
+    "method": "table_flat_geometry_world_height",
+    "cable_height_percentile": [
+      5,
+      95
+    ],
+    "cable_height_range_m": [
+      0.005518322492830519,
+      0.01570739325468315
+    ],
+    "table_gray": 24,
+    "cable_gray_range": [
+      50,
+      235
+    ],
+    "box_height_range_m": [
+      0.0,
+      0.03
+    ],
+    "box_gray_range": [
+      55,
+      215
+    ]
+  },
+  "sim_time": 1.016666666666668,
+  "at_rest": true,
+  "max_cable_speed": [
+    0.0007783994078636169,
+    0.35176753997802734
+  ],
+  "camera": {
+    "light": "lit",
+    "table": true
+  },
+  "cables": [
+    {
+      "index": 0,
+      "name": "cable_0",
+      "n_segments": 16,
+      "attrs": {
+        "colour_name": "yellow",
+        "rgb": [
+          0.95,
+          0.78,
+          0.08
+        ]
+      }
+    },
+    {
+      "index": 1,
+      "name": "cable_1",
+      "n_segments": 24,
+      "attrs": {
+        "colour_name": "maroon",
+        "rgb": [
+          0.45,
+          0.05,
+          0.12
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "name": "cable_2",
+      "n_segments": 15,
+      "attrs": {
+        "colour_name": "magenta",
+        "rgb": [
+          0.78,
+          0.1,
+          0.65
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "name": "cable_3",
+      "n_segments": 20,
+      "attrs": {
+        "colour_name": "teal",
+        "rgb": [
+          0.04,
+          0.48,
+          0.42
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "name": "cable_4",
+      "n_segments": 18,
+      "attrs": {
+        "colour_name": "black",
+        "rgb": [
+          0.08,
+          0.08,
+          0.08
+        ]
+      }
+    }
+  ]
+}
