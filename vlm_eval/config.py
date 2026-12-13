@@ -1,6 +1,6 @@
 """Frozen constants of the VLM-evaluation dataset. Change anything here => bump DATASET_VERSION and regenerate."""
 
-DATASET_VERSION = 'v1'
+DATASET_VERSION = 'v2'
 MASTER_SEED = 20251128
 N_SCENES = 150
 

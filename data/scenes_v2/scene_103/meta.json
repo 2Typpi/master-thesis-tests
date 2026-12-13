@@ -1,0 +1,128 @@
+{
+  "seed": 103,
+  "render_mode": "neutral",
+  "size": [
+    960,
+    960
+  ],
+  "K": [
+    [
+      922.0714209461597,
+      0.0,
+      480.0
+    ],
+    [
+      0.0,
+      922.0714209461597,
+      480.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "T_world_cam": [
+    [
+      1.0,
+      0.0,
+      0.0,
+      0.1
+    ],
+    [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0,
+      0.5
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "fov_y_deg": 55.0,
+  "depth_semantics": "ray-hit distance [m] from camera centre; 0 = no hit",
+  "depth_preview": {
+    "method": "table_flat_geometry_world_height",
+    "cable_height_percentile": [
+      5,
+      95
+    ],
+    "cable_height_range_m": [
+      0.0053176124977042495,
+      0.015518634802408938
+    ],
+    "table_gray": 24,
+    "cable_gray_range": [
+      50,
+      235
+    ],
+    "box_height_range_m": [
+      0.0,
+      0.03
+    ],
+    "box_gray_range": [
+      55,
+      215
+    ]
+  },
+  "sim_time": 1.0333333333333345,
+  "at_rest": true,
+  "max_cable_speed": [
+    0.00015087425708770752,
+    0.026428699493408203
+  ],
+  "camera": {
+    "light": "lit",
+    "table": true
+  },
+  "cables": [
+    {
+      "index": 0,
+      "name": "cable_0",
+      "n_segments": 21,
+      "attrs": {
+        "colour_name": "brown",
+        "rgb": [
+          0.48,
+          0.27,
+          0.12
+        ]
+      }
+    },
+    {
+      "index": 1,
+      "name": "cable_1",
+      "n_segments": 16,
+      "attrs": {
+        "colour_name": "black",
+        "rgb": [
+          0.08,
+          0.08,
+          0.08
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "name": "cable_2",
+      "n_segments": 25,
+      "attrs": {
+        "colour_name": "olive",
+        "rgb": [
+          0.45,
+          0.48,
+          0.08
+        ]
+      }
+    }
+  ]
+}
