@@ -60,7 +60,7 @@ def check(name, seed=0, target='cable_0'):
     sim.reset(seed)
     sim._plan_grasp()
     T = sim.target
-    pt, yaw = T['point'], T['yaw']
+    pt, yaw = T['tcp'], T['yaw']
     pregrasp = pt + [0, 0, sim.PREGRASP_HEIGHT - sim.GRASP_HEIGHT]
     waypoints = {
         'pregrasp': pregrasp,

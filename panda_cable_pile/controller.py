@@ -68,6 +68,7 @@ class ControllerMixin:
         self.settled_at = None
         self.settled_at_rest = None
         self.target = None
+        self.target_override = None
         self._grasp_marker_saved = False
         self.attached = None
         self.grip_width = self.FINGER_OPEN
@@ -98,6 +99,24 @@ class ControllerMixin:
         return q[cable['bodies'], :3]
 
     def _plan_grasp(self):
+        if self.target_override is not None:
+            ov = self.target_override
+            direction = np.asarray(ov['dir'], dtype=float).copy()
+            direction[2:] = 0.0
+            direction /= np.linalg.norm(direction)
+            self.target = {'cable': ov['cable'], 'point': np.asarray(ov['point'], dtype=float).copy(), 'dir': direction, 'seg_index': ov['seg_index']}
+        else:
+            self._plan_truth_grasp()
+        direction = self.target['dir']
+        target_yaw = self.yaw_for_cable_direction(direction)
+        yaw_period = self.robot.yaw_period
+        if yaw_period is not None:
+            target_yaw += round((self.cmd[1] - target_yaw) / yaw_period) * yaw_period
+        self.target['yaw'] = target_yaw
+        # ``tcp_offset`` places the calibrated TCP at the jaw-gap centre, so the grasp point is the TCP target.
+        self.target['tcp'] = self.target['point'].copy()
+
+    def _plan_truth_grasp(self):
         cable = self.cable_by_name(self.target_name)
         starts = self.cable_starts(cable)
         n = len(starts)
@@ -118,11 +137,6 @@ class ControllerMixin:
                 path = self.save_grasp_marker(cap, u, v, self.target['point'], getattr(self.args, 'rgbd_dir', None) or 'rgbd_out')
                 print(f'grasp pixel ({u}, {v}) -> world {np.round(self.target["point"], 4)}; marker image: {path}')
                 self._grasp_marker_saved = True
-        target_yaw = self.yaw_for_cable_direction(direction)
-        yaw_period = self.robot.yaw_period
-        if yaw_period is not None:
-            target_yaw += round((self.cmd[1] - target_yaw) / yaw_period) * yaw_period
-        self.target['yaw'] = target_yaw
 
     def update_grip_force(self, body0, body1, force_on_body1, normals, count):
         """Update per-finger normal force and stop/recover closing at the force target."""
@@ -130,7 +144,10 @@ class ControllerMixin:
         if phase not in ('close') or self.target is None:
             return
 
-        cable_bodies = set(self.target['cable']['bodies'])
+        if self.target['cable'] is None:  # grasp on background: any cable contact counts
+            cable_bodies = {b for c in self.cables for b in c['bodies']}
+        else:
+            cable_bodies = set(self.target['cable']['bodies'])
         finger_bodies = set(self.finger_mirrors)
         finger_forces = {body: 0.0 for body in finger_bodies}
         for i in range(count):
@@ -180,8 +197,9 @@ class ControllerMixin:
         T = self.target
         u = min(self.phase_time / duration, 1.0)
         s = u * u * (3.0 - 2.0 * u)
-        above = T['point'] + np.array([0.0, 0.0, self.PREGRASP_HEIGHT - self.GRASP_HEIGHT])
-        lift_start = T['point'] 
+        grasp = T['tcp']  # TCP position of the grasp; RobotSpec.tcp_offset accounts for gripper geometry.
+        above = grasp + np.array([0.0, 0.0, self.PREGRASP_HEIGHT - self.GRASP_HEIGHT])
+        lift_start = grasp
         lifted = lift_start + np.array([0.0, 0.0, self.LIFT_HEIGHT])
         yaw = T['yaw']
         if name == 'pregrasp':
@@ -189,13 +207,13 @@ class ControllerMixin:
             yaw = self.home_yaw * (1 - s) + yaw * s
             return (tcp, yaw, self.FINGER_OPEN)
         if name == 'descend':
-            return (above * (1 - s) + T['point'] * s, yaw, self.FINGER_OPEN)
+            return (above * (1 - s) + grasp * s, yaw, self.FINGER_OPEN)
         if name == 'close':
             if not self.grip_force_reached:
                 self.grip_width = max(self.FINGER_CLOSED, self.grip_width - self.GRIP_CLOSE_RATE * FRAME_DT)
-            return (T['point'], yaw, self.grip_width)
+            return (grasp, yaw, self.grip_width)
         if name == 'hold':
-            return (T['point'], yaw, self.grip_width)
+            return (grasp, yaw, self.grip_width)
         if name == 'lift':
             return (lift_start * (1 - s) + lifted * s, yaw, self.grip_width)
         dropoff = self._dropoff_position(lifted)

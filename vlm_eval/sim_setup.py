@@ -15,13 +15,19 @@ from panda_cable_pile.constants import CABLE_RADIUS
 
 from . import config as C
 
+# Fallback for `topmost` when every cable is covered: cables whose highest point is within this of the global maximum z tie.
+TOPMOST_TIE_TOL_M = 0.25 * CABLE_RADIUS  # 1 mm
 
-def make_sim(entry: dict) -> Panda:
+
+def make_sim(entry: dict, viewer=None) -> Panda:
     sc = {**C.SIM, **entry.get('sim', {})}
     args = argparse.Namespace(seed=entry['seed'], num_cables=entry['num_cables'], robot=sc['robot'], layout=sc['layout'],
                               shapes=sc['shapes'], target='cable_0', settle_time=sc['settle_cap_s'],
-                              camera_light=sc['camera_light'], camera_table=sc['camera_table'])
-    sim = Panda(newton.viewer.ViewerNull(num_frames=1), args)
+                              camera_light=sc['camera_light'], camera_table=sc['camera_table'],
+                              filter_mirrors=sc.get('filter_mirrors', False))  # control only: hand cannot touch the cables
+    if viewer is None:
+        viewer = newton.viewer.ViewerNull(num_frames=1)
+    sim = Panda(viewer, args)
     sim.rgbd_saved = True  # no side-effect files in rgbd_out/
     sim.REST_LIN = sc['rest_lin']
     sim.REST_ANG = sc['rest_ang']
@@ -29,13 +35,23 @@ def make_sim(entry: dict) -> Panda:
     return sim
 
 
-def settle(sim: Panda, trace_window: int = 30) -> dict:
+def step_and_render(sim: Panda, render: bool = False) -> None:
+    """Step once, allowing interactive viewer pause and rendering when enabled."""
+    if render:
+        while sim.viewer.is_running() and sim.viewer.is_paused():
+            sim.render()
+    sim.step()
+    if render and sim.viewer.is_running():
+        sim.render()
+
+
+def settle(sim: Panda, trace_window: int = 30, render: bool = False) -> dict:
     """Step the parked arm until the controller declares the pile settled. Returns settle diagnostics."""
     idx = np.asarray(sim.dynamic_cable_bodies)
     hist = []
     max_frames = int((sim.settle_duration + 2.0) * 60)
     for _ in range(max_frames):
-        sim.step()
+        step_and_render(sim, render)
         hist.append(sim.cable_state_0.body_q.numpy()[idx, :3].copy())
         if len(hist) > trace_window + 1:
             hist.pop(0)
@@ -109,6 +125,19 @@ def crossings_and_cover(polys: list[np.ndarray], radius: float = CABLE_RADIUS, z
     return crossings, covered_by
 
 
+def topmost_flags(polys: list[np.ndarray], covered_by: list[set], tol: float = TOPMOST_TIE_TOL_M) -> list[bool]:
+    """``topmost`` per cable: not covered by any other cable.
+
+    If every cable is covered (cyclic overlap), fall back to the highest point: the cable(s) whose maximum z is within
+    ``tol`` of the global maximum are flagged (several on a tie).
+    """
+    flags = [not cov for cov in covered_by]
+    if polys and not any(flags):
+        zmax = np.array([float(p[:, 2].max()) for p in polys])
+        flags = [bool(z >= zmax.max() - tol) for z in zmax]
+    return flags
+
+
 def ground_truth(sim: Panda, cap, settle_info: dict) -> dict:
     h, w = cap.rgb.shape[:2]
     K, T = cap.K, cap.T_world_cam
@@ -130,9 +159,10 @@ def ground_truth(sim: Panda, cap, settle_info: dict) -> dict:
             'width_px': float(2.0 * CABLE_RADIUS * f / float(np.median(dist))),
         })
     crossings, covered_by = crossings_and_cover(polys)
+    topmost = topmost_flags(polys, covered_by)
     for k, cab in enumerate(cables):
         cab['covered_by'] = sorted(covered_by[k])
-        cab['topmost'] = not covered_by[k]
+        cab['topmost'] = topmost[k]
     for x in crossings:
         px, py, _, _ = projection.project(np.asarray(x['xyz']), T, K)
         x['pixel_norm1000'] = _to_norm(px, py, w, h)[0].round(2).tolist()

@@ -62,9 +62,6 @@ class RobotSpec:
     hand_rotation: Callable  # (yaw) -> wp.quat
     yaw_for_cable_direction: Callable  # (direction_xy) -> yaw
     scene: ScenePreset = field(default_factory=ScenePreset)
-    # Yaw-branch selection for grippers whose grasp is equivalent under a yaw shift of ``yaw_period``
-    # (SO-101: either side of the cable works). The branch whose implied wrist roll is closest to the
-    # current roll is used, which keeps the roll inside its limits and avoids flips mid-motion.
     yaw_period: float | None = None
     roll_dof: int | None = None  # joint_q index of the wrist roll
     roll_offset: float = 0.0  # roll = yaw - azimuth(base -> tcp) - roll_offset for a vertical tool
@@ -138,7 +135,8 @@ SO101 = RobotSpec(
     home_q=(0.0, -0.44, 0.12, 1.87, 0.05, 0.5),  # tool ~vertical, TCP about (0, 0, 0.13) above the pile
     gripper_dofs=(5,),
     hand_body_suffix='/gripper',
-    tcp_offset=(-0.003, 0.0, -0.092),  # between the jaw tips, ~9 mm above the fixed-jaw tip
+    tcp_offset=(0.018, 0.0, -0.092),  # TCP is at the centre of the open jaw gap (local +x is toward the moving jaw).
+    #                                    This offset also defines the parked pose during settle; validate scene hashes if changing it.
     mirror_links=('/gripper', '/moving_jaw_so101_v1'),
     finger_links=('/gripper', '/moving_jaw_so101_v1'),
     grip_open=0.5,
@@ -169,6 +167,8 @@ SO101 = RobotSpec(
     roll_offset=-0.046,  # mean of roll = yaw - azimuth - offset over the workspace (spread ~0.1 rad)
     roll_limits=(-2.7438, 2.8412),
     ik_rot_weight=0.3,
+    # The open jaw gap is ~52 mm at cable height; its centre is ~21 mm from the former TCP toward the moving jaw.
+    # The TCP offset above now puts the grasp point in that centre; the moving jaw sweeps the cable against the fixed jaw while closing.
 )
 
 ROBOTS = {'so101': SO101, 'panda': PANDA}
