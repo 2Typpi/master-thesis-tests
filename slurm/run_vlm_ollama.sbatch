@@ -30,10 +30,10 @@ MODEL="${MODEL:-qwen2.5vl:3b}"
 SCENES="${SCENES:-0 1 2 3 4}"                       # 5 scenes x 6 prompts = 30 requests (same as the local run)
 SCENES_DIR="${SCENES_DIR:-data/scenes_v1}"
 PORT="${PORT:-11434}"
-# Big files (binary + model weights) go to a workspace / $TMPDIR-independent location, not to the small $HOME quota.
-WS_DIR="$(ws_find cable_grasp)"
-CACHE_ROOT="${CACHE_ROOT:-$WS_DIR/ollama_cache}"
-OLLAMA_BIN="${OLLAMA_BIN:-$(command -v ollama || echo "$CACHE_ROOT/bin/ollama")}"
+
+# Store cache and models in the cable_grasp workspace instead of $HOME.
+DEFAULT_WS="$(ws_find cable_grasp 2>/dev/null || echo "/pfs/work9/workspace/scratch/ul_qrm49-cable_grasp")"
+CACHE_ROOT="${CACHE_ROOT:-$DEFAULT_WS/ollama_cache}"
 PYTHON="${PYTHON:-python3}"                         # needs numpy + requests; e.g. PYTHON=$HOME/venvs/vlm/bin/python
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -43,12 +43,16 @@ export OLLAMA_MODELS="$CACHE_ROOT/models"
 export OLLAMA_HOST="127.0.0.1:$PORT"
 mkdir -p "$OLLAMA_MODELS"
 
-echo "node=$(hostname) job=${SLURM_JOB_ID:-local} model=$MODEL scenes=[$SCENES] repo=$PWD"
+echo "node=$(hostname) job=${SLURM_JOB_ID:-local} model=$MODEL scenes=[$SCENES] cache=$CACHE_ROOT repo=$PWD"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || echo "WARNING: no GPU visible"
 
-# ---- 1. ollama binary (only downloaded if neither on PATH nor in the cache) -----------------------------------
+# ---- 1. load ollama module (fallback to cached binary if needed) ----------------------------------------------
+if command -v module >/dev/null 2>&1; then
+    module load cs/ollama || true
+fi
+OLLAMA_BIN="${OLLAMA_BIN:-$(command -v ollama || echo "$CACHE_ROOT/bin/ollama")}"
 if [ ! -x "$OLLAMA_BIN" ]; then
-    echo "ollama not found, downloading into $CACHE_ROOT (needs outbound internet from the node)"
+    echo "ollama not found, downloading into $CACHE_ROOT"
     mkdir -p "$CACHE_ROOT/dl"
     if curl -fsSL -o "$CACHE_ROOT/dl/ollama.tar.zst" https://ollama.com/download/ollama-linux-amd64.tar.zst; then
         tar --zstd -xf "$CACHE_ROOT/dl/ollama.tar.zst" -C "$CACHE_ROOT"
@@ -61,22 +65,22 @@ fi
 "$OLLAMA_BIN" --version
 
 # ---- 2. start the server, make sure it is killed when the job ends --------------------------------------------
-"$OLLAMA_BIN" serve > "slurm/logs/ollama_serve_${SLURM_JOB_ID:-local}.log" 2>&1 &
+SERVE_LOG="slurm/logs/ollama_serve_${SLURM_JOB_ID:-local}.log"
+"$OLLAMA_BIN" serve > "$SERVE_LOG" 2>&1 &
 OLLAMA_PID=$!
 trap 'kill "$OLLAMA_PID" 2>/dev/null || true' EXIT
 
 for i in $(seq 1 60); do
     curl -fs "http://127.0.0.1:$PORT/api/version" >/dev/null && break
-    kill -0 "$OLLAMA_PID" 2>/dev/null || { echo "ollama serve died, see slurm/logs/ollama_serve_*.log"; exit 1; }
+    kill -0 "$OLLAMA_PID" 2>/dev/null || { echo "ollama serve died, see $SERVE_LOG"; exit 1; }
     sleep 2
 done
-curl -fs "http://127.0.0.1:$PORT/api/version" >/dev/null || { echo "ollama did not come up"; exit 1; }
+curl -fs "http://127.0.0.1:$PORT/api/version" >/dev/null || { echo "ollama did not come up, see $SERVE_LOG"; exit 1; }
 
-# ---- 3. model (cached in $OLLAMA_MODELS after the first run) --------------------------------------------------
+# ---- 3. model (uses pre-pulled weights in $OLLAMA_MODELS if already present) ----------------------------------
 "$OLLAMA_BIN" pull "$MODEL"
 
-# ---- 4. scenes: generate_scenes writes DONE (= state SHA) last and run_vlm skips scenes without it. DONE is
-#         git-ignored, so a git checkout has none; only then create it (empty) for scenes whose files are all there.
+# ---- 4. scenes: ensure DONE marker exists for complete scenes ------------------------------------------------
 for s in $SCENES; do
     d=$(printf '%s/scene_%03d' "$SCENES_DIR" "$s")
     if [ -f "$d/rgb.png" ] && [ -f "$d/gt.json" ]; then
