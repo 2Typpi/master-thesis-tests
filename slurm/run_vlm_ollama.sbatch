@@ -28,13 +28,13 @@ set -euo pipefail
 # ---- settings (override via environment at submit time) -------------------------------------------------------
 MODEL="${MODEL:-qwen2.5vl:3b}"
 SCENES="${SCENES:-0 1 2 3 4}"                       # 5 scenes x 6 prompts = 30 requests (same as the local run)
-SCENES_DIR="${SCENES_DIR:-data/scenes_v1}"
-PORT="${PORT:-11434}"
+SCENES_DIR="${SCENES_DIR:-data/scenes_v2}"
+PORT="${PORT:-$((11435 + (${SLURM_JOB_ID:-0} % 1000)))}"
 
 # Store cache and models in the cable_grasp workspace instead of $HOME.
 DEFAULT_WS="$(ws_find cable_grasp 2>/dev/null || echo "/pfs/work9/workspace/scratch/ul_qrm49-cable_grasp")"
 CACHE_ROOT="${CACHE_ROOT:-$DEFAULT_WS/ollama_cache}"
-PYTHON="${PYTHON:-python3}"                         # needs numpy + requests; e.g. PYTHON=$HOME/venvs/vlm/bin/python
+PYTHON="${PYTHON:-$DEFAULT_WS/venv_vlm/bin/python}" # needs numpy + requests; e.g. PYTHON=$HOME/venvs/vlm/bin/python
 # ---------------------------------------------------------------------------------------------------------------
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
@@ -49,6 +49,7 @@ nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || echo "WARNING:
 # ---- 1. load ollama module (fallback to cached binary if needed) ----------------------------------------------
 if command -v module >/dev/null 2>&1; then
     module load cs/ollama || true
+    module load devel/python/3.11.7-gnu-14.2 || true
 fi
 OLLAMA_BIN="${OLLAMA_BIN:-$(command -v ollama || echo "$CACHE_ROOT/bin/ollama")}"
 if [ ! -x "$OLLAMA_BIN" ]; then

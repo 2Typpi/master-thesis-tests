@@ -8,4 +8,5 @@ palette.png
 DONE
 plans/
 vlm_eval/results/plots/
+vlm_eval/results/plots_sim/
 vlm_eval/results/*.csv
