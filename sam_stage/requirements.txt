@@ -1,0 +1,11 @@
+# Environment for the SAM stage only (sam_stage/). Separate from the `mujoco` env, which must stay free of these packages.
+# Rebuild:
+#   conda create -y -n sam python=3.11
+#   pip install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu
+#   pip install -r sam_stage/requirements.txt
+# Checkpoint (not in git): ~/models/sam/mobile_sam.pt, sha256 6dbb90523a35330fedd7f1d3dfc66f995213d81b29a5ca8108dbcdd4e37d6c2f
+# Tested with python 3.11.18, CPU only.
+ultralytics==8.4.240
+numpy==2.4.6
+pillow==13.0.0
+scipy==1.17.1

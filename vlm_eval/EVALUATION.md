@@ -85,7 +85,7 @@ $PY -m vlm_eval.score_sim vlm_eval/results/<model>__sim.jsonl [--by-prompt]
   nearest cable for a background pixel); the VLM angle of P4 is not used, so the replay measures the quality of the **point**. The scripted
   SO-101 pull (`controller.py`) lifts the cable, carries it to the drop zone outside the box and releases it; the pile then rests for >= 1.5 s.
 - **Skipped** (`status: skipped_<reason>`, nothing simulated): `no_point`, `non_grasp`, `outside_image`, `no_depth`,
-  `outside_box` (unprojected point outside the inner box rectangle, e.g. on a wall), `sha_mismatch`. A point on the background or on the
+  `outside_box` (unprojected point outside the inner box rectangle, e.g. on a wall), `sha_mismatch`, `no_sam_mask` (only `--yaw-mode sam`, section 8). A point on the background or on the
   wrong cable **inside** the box is executed, so a bad prediction shows what it does to the pile.
 - **Outcome per cable:** a body is outside if its centre is beyond the inner box rectangle by more than half a cable radius (as in
   `cables_inside_box`); a cable is `outside` if >= 99% of its bodies are, `partial` if some are, else `inside`. _Correct_ cables are
@@ -98,7 +98,37 @@ $PY -m vlm_eval.score_sim vlm_eval/results/<model>__sim.jsonl [--by-prompt]
   per row comes from `score_hits.score_row` (rounds to the nearest pixel), the replay floors; they can differ for a point on a cable edge.
   Cost is roughly 2 minutes of CPU per executed row.
 
-## 8. Planned, not implemented
+## 8. Baseline without the oracle yaw (`--yaw-mode`, `yaw_image.py`, `sam_stage/`, `compare_yaw_modes.py`)
+
+The replay of section 7 takes the hand yaw from the ground-truth cable tangent. The baseline replaces it by what an image gives: the VLM
+still alone decides **where** to grasp; MobileSAM turns that point into a mask; the mask gives the yaw. `replay_grasps --yaw-mode`:
+
+| mode    | yaw                                                                                                                  |
+| ------- | -------------------------------------------------------------------------------------------------------------------- |
+| `truth` | ground-truth tangent (default, section 7)                                                                            |
+| `fixed` | not adjusted to the cable: wrist roll frozen at its home value, so the gripper turns with the base (a floor)         |
+| `sam`   | PCA of the SAM mask pixels within 25 mm of the grasp point; no usable mask -> grasped like `fixed`, `yaw_source = sam_no_mask` |
+
+```bash
+SAM=/home/mwuerstle@corp.exxcellent.de/miniconda3/envs/sam/bin/python                    # separate env, see sam_stage/requirements.txt
+$SAM -m sam_stage --mode results vlm_eval/results/<model>.jsonl                          # 1. cache a mask per predicted pixel (data/scenes_v2/scene_NNN/sam_mobile/)
+$PY -m vlm_eval.yaw_image vlm_eval/results/<model>.jsonl                                 # 2. yaw error of the mask yaw vs truth, no simulation
+$PY -m vlm_eval.replay_grasps vlm_eval/results/<model>.jsonl --yaw-mode fixed|sam        # 3. -> <model>__sim_yaw-<mode>.jsonl
+$PY -m vlm_eval.compare_yaw_modes <model>__sim.jsonl <model>__sim_yaw-fixed.jsonl <model>__sim_yaw-sam.jsonl
+$SAM -m sam_stage --mode viz vlm_eval/results/<model>.jsonl                              # look at some masks: /tmp/sam_viz/masks.png
+```
+
+- **Two envs, one file format:** SAM runs in the `sam` env, the replay in the `mujoco` env; the replay only reads the cached masks
+  (`sam_stage/cache.py`, numpy only), so replays stay deterministic.
+- **No usable mask** (`yaw_from_mask`): empty mask, prompt pixel not in the mask, mask > 15000 px (SAM returns the whole table for a point on the
+  background), fewer than 4 pixels in the window, or not elongated. Such rows are still executed and counted separately (`yaw_source`).
+- **Still oracles:** which cable the point is on (`cable_under_pixel`, from `instance.npy`) decides the finger-force filter, i.e. when closing
+  stops, not where the arm goes. In `truth` mode the yaw is the ground-truth tangent.
+- **Caveats:** with a frozen roll the jaw angle to the cable depends on where in the box the grasp is, so `fixed` is a floor with a
+  position-dependent success rate, not a constant-yaw floor. Only 64 of the 600 qwen points are on a valid cable (267 on the table), so most rows
+  of `sam` fall back to `fixed`; compare the modes per `yaw_source` and `outcome_img` (`compare_yaw_modes`), not only pooled.
+
+## 9. Planned, not implemented
 
 1. **Physical validation:** implemented, see section 7 (sim replay); still open: replay with the VLM angle (P4) instead of the ground-truth tangent.
 2. **Review aid:** contact sheet of failures only (point coloured by outcome), instead of looking at all images.

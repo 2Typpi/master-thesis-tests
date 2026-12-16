@@ -14,6 +14,7 @@ Skip reasons (the row is written with status ``skipped_<reason>`` and nothing is
   non_grasp       the model classified the request as not a grasp query
   outside_image   the point is outside the image
   no_depth        no valid depth around the pixel
+  no_sam_mask     ``yaw_mode='sam'`` and no cached SAM mask for the pixel (run ``python -m sam_stage --mode results`` first)
   outside_box     the unprojected point lies outside the inner box rectangle (wall, table beyond the box)
   sha_mismatch    the rebuilt pile does not match gt.json (state_sha256): the replay is not of the image the model saw
 """
@@ -80,13 +81,30 @@ def locate(pt: list[float] | None, scene: dict, pmap=None) -> dict:
 
 # ---------------------------------------------------------------- simulator side
 
-def make_plan(sim, loc: dict, depth: np.ndarray) -> dict:
+YAW_MODES = ('truth', 'fixed', 'sam')
+
+
+def effective_direction(sim, yaw: float) -> float:
+    """Cable direction (rad, mod pi) a hand ``yaw`` is aligned to; inverse of ``yaw_for_cable_direction`` (slope 1, SO-101 convention)."""
+    c = sim.yaw_for_cable_direction((1.0, 0.0))
+    assert abs(sim.yaw_for_cable_direction((0.0, 1.0)) - c - np.pi / 2) < 1e-9, 'effective_direction assumes yaw = direction + const'
+    return (yaw - c) % np.pi
+
+
+def make_plan(sim, loc: dict, depth: np.ndarray, yaw_mode: str = 'truth', yaw_est: dict | None = None) -> dict:
     """Controller target (see ``ControllerMixin.target_override``) for a located pixel.
 
     Point: depth hit lowered by one cable radius and clamped to the grasp height (same rule as ``grasp_source='camera'``).
-    Direction: ground-truth cable tangent at the nearest body of the cable under the pixel (or, for a background pixel, of the nearest
-    cable in xy). A background grasp passes ``cable=None`` so the finger-force filter accepts contact with any cable.
+    Direction (``yaw_mode``):
+      truth  ground-truth cable tangent at the nearest body of the cable under the pixel (or, for a background pixel, of the nearest cable
+             in xy). The plan is exactly what it was before the modes existed.
+      fixed  yaw not adjusted to the cable: the wrist roll stays at its current (home) value, so the gripper turns with the base.
+      sam    direction of ``yaw_est`` (``yaw_image.yaw_from_mask`` on the cached SAM mask); when it has no usable mask the row is grasped
+             like ``fixed`` and marked ``yaw_source = 'sam_no_mask'``. The truth tangent is never used as a substitute.
+    A background grasp passes ``cable=None`` so the finger-force filter accepts contact with any cable. ``plan['yaw_info']`` holds the
+    diagnostics that go into the output row (it is not read by the controller).
     """
+    assert yaw_mode in YAW_MODES, yaw_mode
     u, v = loc['pixel']
     point = sim.grasp_point_from_pixel(u, v, drop=sim.GRASP_DROP, z_min=sim.GRASP_HEIGHT, depth=depth)
     q = sim.cable_state_0.body_q.numpy()
@@ -104,7 +122,26 @@ def make_plan(sim, loc: dict, depth: np.ndarray) -> dict:
     d[2] = 0.0
     n = float(np.linalg.norm(d))
     d = d / n if n > 1e-9 else np.array([1.0, 0.0, 0.0])
-    return {'cable': cable if under >= 0 else None, 'point': point, 'dir': d, 'seg_index': k, 'tangent_cable': k_cable}
+    plan = {'cable': cable if under >= 0 else None, 'point': point, 'dir': d, 'seg_index': k, 'tangent_cable': k_cable}
+    if yaw_mode == 'truth':
+        info = {'yaw_source': 'truth', 'yaw_no_mask_reason': None}
+    elif yaw_mode == 'sam' and yaw_est is not None and yaw_est['ok']:
+        plan['dir'] = np.array([yaw_est['dir'][0], yaw_est['dir'][1], 0.0])
+        info = {'yaw_source': 'sam', 'yaw_no_mask_reason': None}
+    else:  # fixed, or sam without a usable mask
+        plan['roll_hold'] = float(sim.joint_q_ik.numpy()[0][sim.robot.roll_dof])
+        info = {'yaw_source': 'fixed' if yaw_mode == 'fixed' else 'sam_no_mask',
+                'yaw_no_mask_reason': None if yaw_mode == 'fixed' else (yaw_est or {}).get('reason', 'no_estimate')}
+    from .yaw_geometry import angle_error_deg, axis_angle
+
+    if 'roll_hold' in plan:
+        phi = effective_direction(sim, sim.hold_yaw(point, plan['roll_hold']))
+    else:
+        phi = axis_angle(plan['dir'][:2])
+    info.update(yaw_mode=yaw_mode, yaw_deg=round(float(np.degrees(phi)) % 180.0, 2),
+                yaw_err_vs_truth_deg=round(angle_error_deg(phi, axis_angle(d[:2])), 2))
+    plan['yaw_info'] = info
+    return plan
 
 
 def run_grasp(sim, plan: dict, rest_s: float = REST_S, max_frames: int = 4000, render: bool = False) -> dict:
@@ -185,7 +222,7 @@ def headline(report: list[dict], valid: list[int]) -> dict:
 
 
 def replay_row(job: dict) -> dict:
-    """Worker entry: replay one results row. ``job``: row, scenes_dir, filter_mirrors. Returns the output row."""
+    """Worker entry: replay one results row. ``job``: row, scenes_dir, filter_mirrors, optional yaw_mode ('truth'), sam_dir. Returns the output row."""
     from .score_hits import score_row
     from .scoring import Scenes
     from .sim_setup import make_sim, settle, state_sha256
@@ -196,8 +233,10 @@ def replay_row(job: dict) -> dict:
     scene = load_scene(scene_dir)
     gt = scene['gt']
     valid = list(row['valid_cable_indices'])
+    yaw_mode = job.get('yaw_mode', 'truth')
     base = {'scene_id': row['scene_id'], 'prompt_id': row['prompt_id'], 'model': row.get('model'), 'tier': gt['tier'], 'seed': gt['seed'],
-            'num_cables': gt['num_cables'], 'valid_cable_indices': valid, 'filter_mirrors': bool(job['filter_mirrors'])}
+            'num_cables': gt['num_cables'], 'valid_cable_indices': valid, 'filter_mirrors': bool(job['filter_mirrors']),
+            'yaw_mode': yaw_mode}
 
     pt = prediction_point(row)
     img_row = {**row, 'image': str(scene_dir / 'rgb.png')}
@@ -210,6 +249,24 @@ def replay_row(job: dict) -> dict:
     if loc['skip']:
         return {**base, 'status': f"skipped_{loc['skip']}", 'wall_s': round(time.time() - t0, 2)}
 
+    yaw_est, sam_info = None, {}
+    if yaw_mode == 'sam':
+        from panda_cable_pile.perception import PixelToWorld
+        from sam_stage import cache
+
+        from .yaw_image import yaw_from_mask
+
+        hit = cache.load(cache.path_for(scene_dir, *loc['pixel'], job.get('sam_dir', cache.CACHE_NAME)))
+        if hit is None:
+            return {**base, 'status': 'skipped_no_sam_mask', 'wall_s': round(time.time() - t0, 2)}
+        h, w = scene['inst'].shape
+        pmap = PixelToWorld(np.asarray(scene['meta']['K']), np.asarray(scene['meta']['T_world_cam']), w, h)
+        yaw_est = yaw_from_mask(hit['mask'], scene['depth'], pmap, np.asarray(loc['hit_xyz'][:2]), tuple(loc['pixel']))
+        sam_info = {'sam_px': yaw_est['mask_px'], 'sam_score': round(hit['score'], 3)}
+        if loc['cable_under_pixel'] >= 0:
+            truth = scene['inst'] == loc['cable_under_pixel']
+            sam_info['sam_iou_vs_instance'] = round(float((hit['mask'] & truth).sum() / max((hit['mask'] | truth).sum(), 1)), 3)
+
     entry = {'seed': gt['seed'], 'num_cables': gt['num_cables'], 'sim': {'filter_mirrors': bool(job['filter_mirrors'])}}
     viewer = job.get('viewer')
     sim = make_sim(entry, viewer=viewer)
@@ -220,7 +277,7 @@ def replay_row(job: dict) -> dict:
         return {**base, 'status': 'skipped_sha_mismatch', 'wall_s': round(time.time() - t0, 2)}
 
     q0 = sim.cable_state_0.body_q.numpy().copy()
-    plan = make_plan(sim, loc, scene['depth'])
+    plan = make_plan(sim, loc, scene['depth'], yaw_mode, yaw_est)
     diag = run_grasp(sim, plan, render=viewer is not None)
     report = cable_box_report(sim, q0, sim.cable_state_0.body_q.numpy())
     if viewer is not None and job.get('hold_viewer'):  # keep the final scene visible until the window is closed
@@ -228,5 +285,5 @@ def replay_row(job: dict) -> dict:
         while viewer.is_running():
             sim.render()
     return {**base, 'status': 'executed', 'world_point': [round(float(x), 5) for x in plan['point']], 'seg_index': plan['seg_index'],
-            'tangent_cable': plan['tangent_cable'], 'grasp': diag, **headline(report, valid), 'cables': report,
+            'tangent_cable': plan['tangent_cable'], **plan['yaw_info'], **sam_info, 'grasp': diag, **headline(report, valid), 'cables': report,
             'wall_s': round(time.time() - t0, 2)}

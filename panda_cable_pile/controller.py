@@ -105,16 +105,32 @@ class ControllerMixin:
             direction[2:] = 0.0
             direction /= np.linalg.norm(direction)
             self.target = {'cable': ov['cable'], 'point': np.asarray(ov['point'], dtype=float).copy(), 'dir': direction, 'seg_index': ov['seg_index']}
+            if ov.get('roll_hold') is not None:  # yaw not adjusted to the cable: keep the wrist roll, the gripper turns with the base
+                self.target['roll_hold'] = float(ov['roll_hold'])
         else:
             self._plan_truth_grasp()
         direction = self.target['dir']
-        target_yaw = self.yaw_for_cable_direction(direction)
+        if self.target.get('roll_hold') is not None:
+            target_yaw = self.hold_yaw(self.target['point'], self.target['roll_hold'])
+        else:
+            target_yaw = self.yaw_for_cable_direction(direction)
         yaw_period = self.robot.yaw_period
         if yaw_period is not None:
             target_yaw += round((self.cmd[1] - target_yaw) / yaw_period) * yaw_period
         self.target['yaw'] = target_yaw
         # ``tcp_offset`` places the calibrated TCP at the jaw-gap centre, so the grasp point is the TCP target.
         self.target['tcp'] = self.target['point'].copy()
+
+    def hold_yaw(self, point, roll_hold: float) -> float:
+        """Hand yaw at ``point`` that keeps the wrist roll at ``roll_hold`` (inverse of ``roll = yaw - azimuth(base -> tcp) - roll_offset``).
+
+        Only for arms with a wrist roll joint (``robot.roll_dof``). The jaw then keeps a fixed angle to the arm's radial direction instead
+        of to the cable.
+        """
+        assert self.robot.roll_dof is not None, 'roll_hold needs a robot with a wrist roll joint'
+        base = np.asarray(self.robot.scene.base_pos)
+        azimuth = float(np.arctan2(point[1] - base[1], point[0] - base[0]))
+        return roll_hold + azimuth + self.robot.roll_offset
 
     def _plan_truth_grasp(self):
         cable = self.cable_by_name(self.target_name)

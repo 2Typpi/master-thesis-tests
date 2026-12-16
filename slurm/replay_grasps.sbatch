@@ -6,6 +6,8 @@
 #   RESULTS=... SCENES="0 1 2 3 4" sbatch slurm/replay_grasps.sbatch          # only some scenes (default: all rows in RESULTS)
 #   RESULTS=... SCENES_DIR=data/scenes_v2 sbatch slurm/replay_grasps.sbatch
 #   RESULTS=... PYTHON=$HOME/venvs/newton/bin/python sbatch slurm/replay_grasps.sbatch
+#   RESULTS=... SCENES_DIR=data/scenes_v2 YAW_MODE=fixed sbatch slurm/replay_grasps.sbatch   # yaw not adjusted -> <stem>__sim_yaw-fixed.jsonl
+#   RESULTS=... SCENES_DIR=data/scenes_v2 YAW_MODE=sam   sbatch slurm/replay_grasps.sbatch   # needs data/scenes_v2/scene_NNN/sam_mobile/ on the cluster
 #   RESULTS=... sbatch --partition=cpu --time=02:00:00 --cpus-per-task=32 slurm/replay_grasps.sbatch   # CLI options override #SBATCH
 #
 # Submit from the repo root (sbatch copies the script, so the repo is found via $SLURM_SUBMIT_DIR).
@@ -39,7 +41,9 @@ CHECK_PILE="${CHECK_PILE:-1}"                       # 1: rebuild + settle a few 
 CHECK_SCENES="${CHECK_SCENES:-0 1 2}"               # scenes for the pile check (must be present in RESULTS)
 REDO="${REDO:-0}"                                   # 1: ignore rows already in the output file
 FILTER_MIRRORS="${FILTER_MIRRORS:-0}"               # 1: control run, the hand cannot touch the cables
-OUT="${OUT:-}"                                      # default: <RESULTS stem>__sim[_nomirror].jsonl next to RESULTS
+OUT="${OUT:-}"                                      # default: <RESULTS stem>__sim[_nomirror][_yaw-MODE].jsonl next to RESULTS
+YAW_MODE="${YAW_MODE:-truth}"                       # truth (ground-truth tangent) | fixed (wrist roll frozen) | sam (PCA of the cached SAM mask)
+SAM_DIR="${SAM_DIR:-sam_mobile}"                    # per-scene mask folder for YAW_MODE=sam
 
 # Python env with Newton 1.0.0, warp-lang 1.17.0, numpy, scipy, pillow, requests, pyglet, imgui-bundle, usd-core (torch not needed).
 PYTHON="${PYTHON:-$DEFAULT_WS/venv_newton/bin/python}" # e.g. PYTHON=$HOME/venvs/newton/bin/python
@@ -85,6 +89,14 @@ for s in $ids; do
     done
 done
 
+case "$YAW_MODE" in truth|fixed|sam) ;; *) echo "ERROR: YAW_MODE must be truth, fixed or sam (got '$YAW_MODE')"; exit 1;; esac
+if [ "$YAW_MODE" = "sam" ]; then   # the replay would skip a row without a mask; better to fail now than to find 600 skipped rows afterwards
+    for s in $ids; do
+        d=$(printf '%s/scene_%03d' "$SCENES_DIR" "$s")
+        [ -f "$d/$SAM_DIR/INFO.json" ] || { echo "ERROR: $d/$SAM_DIR/INFO.json is missing (copy the SAM masks to the cluster, see plans/plan_baseline_sam_yaw.md step 2)"; exit 1; }
+    done
+fi
+
 # ---- 2. pile hash check, single process: also compiles the Warp kernels once into the shared cache ---------------
 # Different CPU models / Warp builds can change the low bits of the float32 poses; on MISMATCH the replay would skip every row.
 if [ "$CHECK_PILE" = "1" ]; then
@@ -99,7 +111,7 @@ if [ "$CHECK_PILE" = "1" ]; then
 fi
 
 # ---- 3. replay ------------------------------------------------------------------------------------------------
-ARGS=("$RESULTS" --scenes-dir "$SCENES_DIR" --prompts $PROMPTS --workers "$WORKERS")
+ARGS=("$RESULTS" --scenes-dir "$SCENES_DIR" --prompts $PROMPTS --workers "$WORKERS" --yaw-mode "$YAW_MODE" --sam-dir "$SAM_DIR")
 [ -z "$SCENES" ]           || ARGS+=(--scenes $SCENES)
 [ -z "$OUT" ]              || ARGS+=(--out "$OUT")
 [ "$REDO" != "1" ]         || ARGS+=(--redo)
@@ -108,4 +120,4 @@ ARGS=("$RESULTS" --scenes-dir "$SCENES_DIR" --prompts $PROMPTS --workers "$WORKE
 echo "== replay: python -m vlm_eval.replay_grasps ${ARGS[*]} =="
 "$PYTHON" -m vlm_eval.replay_grasps "${ARGS[@]}"
 
-echo "finished, output in ${OUT:-<RESULTS stem>__sim.jsonl next to $RESULTS}"
+echo "finished, output in ${OUT:-<RESULTS stem>__sim[_yaw-MODE].jsonl next to $RESULTS}"
