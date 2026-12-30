@@ -119,3 +119,28 @@ def build_florence_prompt(prompt_id: str, color: str | None = None) -> tuple[str
         assert color, f'{prompt_id} needs a colour'
         text = text.replace('[COLOR]', color)
     return p['task'], text
+
+
+# Two-stage pipeline (two_stage.py), stage 1: ask for a bounding box of the target in Qwen's native grounding format. Stage 2 then
+# sends MINIMAL_PROMPTS on the crop. The clearance / straightness wishes of P3/P4 are a stage-2 matter, so stage 1 asks for the cable
+# only (P1/P3/P4 therefore share one box request). P5 stays a plain question, P6 asks for the object that does not exist.
+BBOX_PROMPTS = {
+    'P1': 'Output the bounding box of the [COLOR] cable.',
+    'P2': 'Output the bounding box of the cable that lies on top of all the other cables.',
+    'P3': 'Output the bounding box of the [COLOR] cable.',
+    'P4': 'Output the bounding box of the [COLOR] cable.',
+    'P5': 'How are you today?',
+    'P6': 'Output the bounding box of the green cube.',
+}
+assert BBOX_PROMPTS.keys() == PROMPTS.keys()
+
+BBOX_SUFFIX = ' Answer as JSON: {"bbox_2d": [x1, y1, x2, y2], "label": "..."} (pixel coordinates). If it is not in the image, use {"bbox_2d": null}.'
+
+
+def build_bbox_prompt(prompt_id: str, color: str | None = None) -> str:
+    """Stage-1 prompt with [COLOR] resolved. P5 gets no format suffix: it is a plain question."""
+    text = BBOX_PROMPTS[prompt_id]
+    if prompt_id in COLOR_PROMPTS:
+        assert color, f'{prompt_id} needs a colour'
+        text = text.replace('[COLOR]', color)
+    return text if prompt_id == 'P5' else text + BBOX_SUFFIX

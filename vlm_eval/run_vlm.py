@@ -79,12 +79,16 @@ def minimal_to_result(parsed: dict | None, size: tuple[int, int]) -> dict:
             'message': 'reply without JSON'}
 
 
-def build_payload(row: dict, model: str, max_tokens: int, temperature: float) -> dict:
-    b64 = base64.b64encode(Path(row['image']).read_bytes()).decode()
+def build_payload_bytes(text: str, png: bytes, model: str, max_tokens: int, temperature: float) -> dict:
+    b64 = base64.b64encode(png).decode()
     return {'model': model, 'temperature': temperature, 'max_tokens': max_tokens,
             'messages': [{'role': 'user', 'content': [
-                {'type': 'text', 'text': row['wrapped_prompt']},
+                {'type': 'text', 'text': text},
                 {'type': 'image_url', 'image_url': {'url': f'data:image/png;base64,{b64}'}}]}]}
+
+
+def build_payload(row: dict, model: str, max_tokens: int, temperature: float) -> dict:
+    return build_payload_bytes(row['wrapped_prompt'], Path(row['image']).read_bytes(), model, max_tokens, temperature)
 
 
 def pick_model(base_url: str, headers: dict, timeout: float) -> str:
@@ -115,16 +119,22 @@ class OpenAIBackend:
         self.model = model
         self.label = f'{self.base_url} model={model}'
 
-    def query(self, row: dict) -> dict:
+    def chat_payload(self, payload: dict) -> str:
         try:
-            r = requests.post(f'{self.base_url}/chat/completions', headers=self.headers, timeout=self.timeout,
-                              json=build_payload(row, self.model, self.max_tokens, self.temperature))
+            r = requests.post(f'{self.base_url}/chat/completions', headers=self.headers, timeout=self.timeout, json=payload)
             r.raise_for_status()
         except requests.ConnectionError as e:
             raise BackendUnavailable(f'VLM unreachable at {self.base_url} ({e})') from e
         except requests.HTTPError as e:
             raise RuntimeError(f'{e} {e.response.text[:300] if e.response is not None else ""}'.strip()) from e
-        raw = r.json()['choices'][0]['message']['content'] or ''
+        return r.json()['choices'][0]['message']['content'] or ''
+
+    def chat(self, text: str, png: bytes) -> str:
+        """One request: prompt text + one PNG -> raw reply (used by the two-stage pipeline)."""
+        return self.chat_payload(build_payload_bytes(text, png, self.model, self.max_tokens, self.temperature))
+
+    def query(self, row: dict) -> dict:
+        raw = self.chat_payload(build_payload(row, self.model, self.max_tokens, self.temperature))
         parsed, parse_error = parse_json_reply(raw)
         if row.get('prompt_style') == 'minimal':
             parsed, parse_error = minimal_to_result(parsed, png_size(row['image'])), None  # prose / null point are valid answers here
