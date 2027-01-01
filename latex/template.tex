@@ -1,0 +1,96 @@
+% Flip "oneside,openany" to "twoside,openright" if printing & binding double-sided
+\documentclass[a4paper,11pt,oneside,openany]{book}
+
+% --- Encoding & Language ---
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{csquotes}
+
+% --- Page Layout ---
+% For bound double-sided printing, add: bindingoffset=1cm
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{parskip} % Adds vertical gap between paragraphs (replaces bare parindent=0pt)
+
+% --- Math & Figures ---
+\usepackage{amsmath,amsfonts,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{subcaption}
+\usepackage{wrapfig}
+
+% --- Tables, Lists & Code/Prompts ---
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{diagbox}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible
+}
+
+% --- Acronyms & Comments ---
+\usepackage{comment}
+\usepackage[nolist]{acronym} % Drop "nolist" if you want \begin{acronym} to print a list
+
+% --- Bibliography ---
+\usepackage[
+  style=alphabetic, % Common robotics alternative: style=ieee or style=numeric
+  backend=biber
+]{biblatex}
+\addbibresource{references.bib}
+
+% --- Running Headers & Footers ---
+\usepackage{fancyhdr}
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\nouppercase{\leftmark}}
+\fancyhead[R]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% --- Hyperlinks (keep hyperref last) ---
+\usepackage[hidelinks]{hyperref}
+
+% --- Thesis Metadata ---
+\title{Sim-to-Real Grasping of Deformable Linear Objects\\using Vision-Language Models}
+\author{Marius W\"urstle} % Adjust or replace with full titlepage file
+\date{\today}
+
+\begin{document}
+
+% --------------- FRONT MATTER (Roman numerals, unnumbered chapters)
+\frontmatter
+\maketitle
+% Optional static files managed outside outline.md:
+% \input{frontmatter/declaration.tex}
+% \input{frontmatter/abstract.tex}
+% \input{frontmatter/acronyms.tex}
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+% --------------- MAIN CONTENT (Arabic numerals, chapters 1-8)
+\mainmatter
+\input{chapters/01_introduction/index.tex}
+\input{chapters/02_fundamentals/index.tex}
+\input{chapters/03_related_work/index.tex}
+\input{chapters/04_methodology/index.tex}
+\input{chapters/05_experimental_setup/index.tex}
+\input{chapters/06_results/index.tex}
+\input{chapters/07_discussion/index.tex}
+\input{chapters/08_conclusion/index.tex}
+
+% --------------- APPENDIX (must come BEFORE \backmatter to keep A, B, ... numbering)
+\appendix
+\input{chapters/09_appendix/index.tex}
+
+% --------------- BACK MATTER (unnumbered bibliography)
+\backmatter
+\printbibliography[heading=bibintoc]
+
+\end{document}

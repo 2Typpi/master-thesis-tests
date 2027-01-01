@@ -1,0 +1,36 @@
+\ProvidesPackage{highlightauthor}
+\usepackage{tikz}
+\usetikzlibrary{arrows,chains,shapes.symbols,positioning}
+\tikzset{
+	treenode/.style = {align=center, inner sep=0pt, text centered,
+		font=\sffamily},
+	arn_n/.style = {treenode, circle, white, font=\sffamily\bfseries, draw=black,
+		fill=black, text width=1.5em},% arbre rouge noir, noeud noir
+	arn_r/.style = {treenode, circle, red, draw=red, 
+		text width=1.5em, very thick},% arbre rouge noir, noeud rouge
+}
+
+\usepackage{makecell}
+
+\setlength{\marginparwidth}{10mm}
+% DefineAuthor command
+\newcommand{\DefineAuthor}[3]{%
+	\expandafter\newcommand\csname Author#2\endcsname{{\sffamily\color{#3}{\scriptsize #2}}}
+	\expandafter\newcommand\csname FullName#2\endcsname{#1}
+}
+% HighlightAuthor command
+\newcommand{\highlightAuthor}[1]{%
+	\csname Author#1\endcsname
+}
+
+\newcommand\HighlightAuthor[1]{%
+	\leavevmode\marginpar{%
+		\makebox[\marginparwidth][c]{\highlightAuthor{#1}}%
+	}%
+}
+
+\newcommand\ListAuthor[1]{%
+	\csname FullName#1\endcsname \vspace{10pt} \highlightAuthor{#1}
+}
+
+\endinput
